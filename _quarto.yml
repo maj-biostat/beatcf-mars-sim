@@ -23,6 +23,9 @@ format:
       source: true
       toggle: false
     code-block-bg: lightgray
+    include-in-header:
+      text: |
+        \usepackage{makecell}
 
 execute:
   message: false
