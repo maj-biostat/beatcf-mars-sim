@@ -3,13 +3,13 @@
 # source dependencies
 toks <- unlist(data.table::tstrsplit(getwd(), "/")) 
 if(toks[length(toks)] == "beatcf-mars-sim"){
-  prefix_cfg <- "./etc/sim16/"
+  prefix_cfg <- "./etc/sim18/"
   prefix_stan <- "./stan"
   prefix_fig <- "./fig"
   prefix_data <- "./data"
   prefix_r <- "./R"
 } else {
-  prefix_cfg <- "../etc/sim16/"
+  prefix_cfg <- "../etc/sim18/"
   prefix_stan <- "../stan"
   prefix_fig <- "../fig"
   prefix_data <- "../data"
