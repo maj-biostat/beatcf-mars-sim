@@ -38,6 +38,11 @@ suppressPackageStartupMessages(library(mvtnorm))
 # for weibullph
 suppressPackageStartupMessages(library(flexsurv))
 suppressPackageStartupMessages(library(patchwork))
+
+suppressPackageStartupMessages(library(splines))
+
+library(brms)
+
 # install.packages(
 #   c(
 #     "marginaleffects",

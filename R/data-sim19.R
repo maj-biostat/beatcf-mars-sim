@@ -31,8 +31,6 @@ sim19_cohort <- function(l_spec){
   
   # trt assignment
   trt_subj <- sample(l_spec$trt_lab[l_spec$trt_active], N_cohort, replace = T)
-  # temp REMOVE
-  # trt_subj <- "def"
   
   if(length(l_spec$rand_days) == 1){
     pt_rand_day <- rep(l_spec$rand_days, N_cohort)
@@ -44,8 +42,6 @@ sim19_cohort <- function(l_spec){
   d_cohort <- data.table(
     id  = rep(id_cohort, each = n_day),
     day = rep(l_spec$symptom_days, times = N_cohort),
-    # temp REMOVE
-    # trt = "def", 
     trt = rep(trt_subj, each = n_day),
     rand_day = rep(pt_rand_day, each = n_day)
   )
@@ -111,10 +107,13 @@ sim19_cohort <- function(l_spec){
       # how many days are we from rand?
       tt_day_from_rand <- pmax(d_cohort$day[r] - rand_day, 0)
     
-      
       if(trt_i == "soc"){
         
-        abx_today[r] <- as.integer(tt_day_from_rand > 0 & !abx_completed)
+        abx_today[r] <- as.integer(
+          # abx has been started
+          tt_day_from_rand > 0 & 
+            # abx is course is not yet finished
+            !abx_completed)
         
         # post treatment time trend can quadratic
         beta_time_post_trt <- as.integer(abx_today[r] | abx_completed) * (
@@ -134,11 +133,17 @@ sim19_cohort <- function(l_spec){
         # only assume pt recvs abx if tt_day_from_rand < 7 
         # abx_completed is used to keep the post trt time trend in place even
         # after the pt finishes trt
-        abx_today[r] <- as.integer(tt_day_from_rand <= l_spec$strat_dis_day & 
-                                     tt_day_from_rand > 0 &
-                                     !abx_completed)
+        abx_today[r] <- as.integer(
+          # we have started abx treatment
+          tt_day_from_rand > 0 &
+            # total days of rand less than reduced abx course of 7 days
+            tt_day_from_rand <= l_spec$strat_dis_day & 
+            # the single abx course has not been completed yet (no stop/start)
+            !abx_completed
+          )
         
-        # the effects manifest progressively after they stop abx
+        # count of days after discontining 
+        # e.g. 9 days after rand with discontinue at 7 days = 2 days since discontinued
         days_after_discon <- pmax(tt_day_from_rand - l_spec$strat_dis_day, 0)
         # once pt stops assume deterioration in their sym relative to soc
         b_trt_dis <- l_spec$b_trt_dis  * days_after_discon
@@ -158,11 +163,19 @@ sim19_cohort <- function(l_spec){
         
         # deferred until they have had at least 7 days of symptoms from onset
         # and have passed randomisation
-        abx_today[r] <- as.integer(tt >= l_spec$strat_def_day & 
-                                     tt_day_from_rand > 0 & !abx_completed)
+        abx_today[r] <- as.integer(
+          # abx trt has been assigned and could be active
+          tt_day_from_rand > 0 & 
+            # symptoms days from onset has passed the threshold days
+            tt >= l_spec$strat_def_day & 
+            # we have not already had a course of abx (no stop/start)
+            !abx_completed)
         
         # cat("r: ", r, " tt ", tt, " rand_day ",rand_day , " abx_today[r] ", abx_today[r] ,  "\n") 
         
+        # accumulator - every day we could have received abx as have been rand
+        # but held off because there hadn't yet been the required number of days 
+        # from onset to trigger the use of abx
         deferred_days <- deferred_days + as.integer(tt_day_from_rand > 0 & tt < l_spec$strat_def_day)
         days_on_trt <- as.integer(tt >= l_spec$strat_def_day) * pmax(tt_day_from_rand - deferred_days, 0)
         
@@ -254,17 +267,26 @@ sim19_cohort <- function(l_spec){
   
   # View(d_cohort)
   
-  d_obs <- copy(d_cohort)
-  setorder(d_obs, id, day)
+  d_obs <- copy(d_cohort[, .(
+    id, day_of_sympt = day, trt, rand_day, t_0, state, abx_today
+  )])
+  setorder(d_obs, id, day_of_sympt)
   
   # Need to compute previous state and previous day before we subset
   # otherwise we will end up referencing day 7 as the previous day from day 14
   d_obs[, `:=`(
     prev_state = data.table::shift(state, 1L),
-    prev_day   = data.table::shift(day, 1L)
+    prev_day   = data.table::shift(day_of_sympt, 1L)
   ), by = id]
   
+  # now we cut the obs down to be only from the day of rand
+  d_obs <- d_obs[day_of_sympt >= rand_day, .SD, keyby = id]
+  
+  # recast the day_of_sympt in terms of observation days
+  d_obs[, day := day_of_sympt - rand_day]
   d_obs <- d_obs[day %in% l_spec$obs_days]
+  d_obs[day == 0, prev_state := NA_integer_]
+  d_obs[ , prev_day := NULL]
   
   list(
     d_cohort = d_cohort,
@@ -274,64 +296,60 @@ sim19_cohort <- function(l_spec){
 }
 
 
-sim19_stan_data <- function(dd, l_spec){
+sim19_stan_data <- function(d_obs){
   
-  # For the day zero of onset, we have no prev state. We can either assume that they
-  # were well the day before or just drop that observation and include it in day 1
-  # of follow up. I do the latter.
-  dd[, gap_len := day - prev_day]
-  dd <- dd[day != 0]
-  # gives 16 days of follow up per pt 14 whole days and then 1 obs in wk 3 and 4
-  dd[, trt_idx := match(trt, l_spec$trt_lab)]
+  d_obs[, trt := factor( trt, levels = c("soc", "dis", "def") )] 
   
-  dd[, x_time := copy(day)]
-  # scaling makes this sample a lot faster but is a pain in the arse
-  # for linear predictors with interactions
-  # additionally means you need to back scale intercepts
-  dd[, x_time := scale(x_time)]
+  state_levels <- sort(unique(d_obs$state))
+  K <- length(state_levels)
+  d_obs[, y := match(state, state_levels)]
   
-  dd[, x_trt := factor(trt_idx)]
-  dd[, x_prev := factor(prev_state, levels = l_spec$state_opts)]
+  df_time <- 4
   
-  X <- model.matrix(~ x_trt + x_prev +
-                      x_time + I(x_time^2) +
-                      x_prev * x_time +
-                      x_trt * x_time, 
-                    data = dd)
-  X_mod <- X[, -1]
+  time_basis <- ns(d_obs$day, df = df_time, Boundary.knots = range(d_obs$day))
+  
+  knots <- attr(time_basis, "knots")
+  bndry_knots <- attr(time_basis, "Boundary.knots")
+  
+  dis_ind <- as.numeric(d_obs$trt == "dis")
+  def_ind <- as.numeric(d_obs$trt == "def")
+  
+  X_time <- time_basis
+  X_dis  <- time_basis * dis_ind   # zero rows for non-dis observations
+  X_def  <- time_basis * def_ind   # zero rows for non-def observations
+  
+  colnames(X_time) <- paste0("time_b", seq_len(df_time))
+  colnames(X_dis)  <- paste0("dis_x_time_b", seq_len(df_time))
+  colnames(X_def)  <- paste0("def_x_time_b", seq_len(df_time))
+  
+  X <- cbind(X_time, X_dis, X_def)
+  
+  # compound symmetry (random intercept)
+  # same correlation between day 1 & day 2 as between day 1 & day 27
+  # follow the 'good enough' principle to get a fixed-effect standard errors 
+  # approximately right
+  # deals with non-contiguous ids (e.g. due to enrolment lumpiness)
+  id_levels <- sort(unique(d_obs$id))
+  d_obs[, ix_id := match(id, id_levels)]
+  N_id <- length(id_levels)
   
   ld <- list(
-    N  = nrow(dd),
-    P = ncol(X_mod),
-    X = X_mod,
-    y = dd$state,
-    # Indexing parameters within design matrix.
-    # First list any variable with no dependency on time
-    ix_trt_2 = 1,
-    ix_trt_3 = 2,
-    ix_prev_2 = 3,
-    ix_prev_3 = 4,
-    ix_time_1 = 5,
-    ix_time_2 = 6,
-    ix_prev_time_2 = 7,
-    ix_prev_time_3 = 8,
-    ix_trt_time_2 = 9,
-    ix_trt_time_3 = 10,
-    mu_days = mean(dd$day),
-    sd_days = sd(dd$day)
+    N = nrow(d_obs),
+    N_id = N_id,
+    K = K,
+    P = ncol(X),
+    X = X,
+    # for random int
+    ix_id = d_obs$ix_id,
+    y = d_obs$y
   )
-  stopifnot(names(X_mod)[ld$ix_trt_2] == "x_trt2")
-  stopifnot(names(X_mod)[ld$ix_trt_3] == "x_trt3")
-  stopifnot(names(X_mod)[ld$ix_prev_2] == "x_prev2")
-  stopifnot(names(X_mod)[ld$ix_prev_3] == "x_prev3")
-  stopifnot(names(X_mod)[ld$ix_time_1] == "x_time")
-  stopifnot(names(X_mod)[ld$ix_time_2] == "I(x_time^2)")
-  stopifnot(names(X_mod)[ld$ix_prev_time_2] == "x_prev2:x_time")
-  stopifnot(names(X_mod)[ld$ix_prev_time_3] == "x_prev3:x_time")
-  stopifnot(names(X_mod)[ld$ix_trt_time_2] == "x_trt2:x_time")
-  stopifnot(names(X_mod)[ld$ix_trt_time_3] == "x_trt3:x_time")
   
-  ld
+  l_mod <- list(
+    ld = ld,
+    knots = knots,
+    bndry_knots = bndry_knots
+  )
+  l_mod
 }
 
 
@@ -537,7 +555,76 @@ update_sim19_cfg <- function(l_spec){
   l_spec
 }
 
-
+sim19_plot_sample <- function(d, include_rand_line = F){
+  
+  d_tbl_1 <- copy(d)
+  d_tbl_1[, state := factor(state, levels = 1:11)]
+  d_tbl_1[, trt := factor(trt, levels = l_spec$trt_lab)]
+  
+  # note: in order to map states to usual indicies into matrices etc, I assume
+  # that that the state is reported as 1:11 so that I take it to be that
+  
+  # 1-3 minimal
+  # 4-6 mild
+  # 7-9 mod
+  # 10-11 sev
+  
+  d_tbl_1[state %in% 1:3, state_lab := "minimal"]
+  d_tbl_1[state %in% 4:6, state_lab := "mild"]
+  d_tbl_1[state %in% 7:9, state_lab := "mod"]
+  d_tbl_1[state %in% 10:11, state_lab := "sev"]
+  d_tbl_1[, state_lab := factor(state_lab, levels = c("minimal", "mild", "mod", "sev"))]
+  
+  d_tbl_2 <- d_tbl_1[, .(.N), keyby = .(state_lab, trt, day)]
+  d_grid <- CJ(
+    trt = factor(c("soc", "dis", "def"), levels = l_spec$trt_lab),
+    state_lab = unique(d_tbl_1$state_lab),
+    day = sort(unique(d_tbl_1$day))
+  )
+  d_tbl_2 <- base::merge(
+    d_grid, d_tbl_2,
+    by = c("state_lab", "trt", "day"),
+    all.x = T
+  )
+  d_tbl_2[is.na(N), N := 0]
+  d_tbl_2 <- base::merge(
+    d_tbl_2, 
+    d_tbl_1[, .(N_unit = length(unique(id))), keyby = .(trt)],
+    by = "trt", all.x = T
+  )
+  d_tbl_2[, prop := N/N_unit]
+  
+  brks <- sort(unique(d_tbl_1$day))
+  brks <- brks[seq(1, length(brks), by = 2)]
+  p_1 <- ggplot(
+    d_tbl_2, aes(x = day, y = prop, group = trt, lty = trt)) +
+    geom_line(lwd = 0.4) +
+    scale_linetype_discrete("") +
+    scale_x_continuous("", breaks = brks) +
+    scale_y_continuous("Proportion", limits = c(0, 1), breaks = seq(0, 1, by = 0.1)) +
+    facet_wrap(~state_lab, ncol = 1, labeller = label_both) +
+    theme(
+      legend.position = "bottom"
+    )
+  
+  if(include_rand_line){
+    p_1 <- p_1 + 
+      geom_vline(xintercept = min(l_spec$rand_days), col = 2, lwd = 0.3) +
+      geom_vline(xintercept = max(l_spec$rand_days), col = 2, lwd = 0.3) 
+  }
+  
+  p_2 <- ggplot(d_tbl_1, aes(fill = state_lab, x = day)) +
+    geom_bar(position = "fill") +
+    scale_fill_discrete("") +
+    scale_x_continuous("", breaks = brks) +
+    scale_y_continuous("", breaks = seq(0, 1, by = 0.1)) +
+    facet_wrap(~trt, ncol = 1) +
+    theme(
+      legend.position = "bottom"
+    )
+  
+  print(p_1  + p_2)
+}
 
 
 sim19_ex_fig <- function(){
@@ -557,8 +644,180 @@ sim19_ex_fig <- function(){
   message("N: ", paste0(cumsum(l_spec$N_pt), collapse = ", "))
   
   # PLOT
-  d_cohort <- sim19_cohort(l_spec)$d_cohort
-  d_tbl_1 <- copy(d_cohort)
+  l_dat <- sim19_cohort(l_spec)
+  # here the day is the day of symptoms from onset (some of which we do not see)
+  sim19_plot_sample(l_dat$d_cohort, include_rand_line = T)
+  sim19_plot_sample(l_dat$d_obs, include_rand_line = F)
+  
+}
+
+
+sim19_ex_mod <- function(){
+  
+  source("R/libs.R")
+  source("R/init.R")
+  source("R/util.R")
+  
+  # CFG
+  f_cfgsc <- file.path("./etc/sim19/cfg-sim19-v01.yml")
+  l_spec <- config::get(file = f_cfgsc)
+  l_spec <- update_sim19_cfg(l_spec)
+  l_spec$N_pt <- c(500)
+  l_spec$t_0 <- seq_along(1:sum(l_spec$N_pt)) 
+  l_spec$is <- 1
+  l_spec$ie <- sum(l_spec$N_pt)
+  message("N: ", paste0(cumsum(l_spec$N_pt), collapse = ", "))
+  
+  # MODEL
+  m_1 <- cmdstanr::cmdstan_model("stan/sim19-v01.stan")
+  
+  l_dat <- sim19_cohort(l_spec)
+  l_mod <- sim19_stan_data(l_dat$d_obs)
+  
+  # f_1_optim <- m_1$optimize(data = l_mod, jacobian = TRUE)
+  # f_1 <- m_1$laplace(data = l_mod, mode = f_1_optim, draws = 2000, refresh = 0)
+  f_1 <- m_1$sample(
+    l_mod$ld,
+    iter_warmup = l_spec$mcmc_warmup, iter_sampling = l_spec$mcmc_iter,
+    parallel_chains = l_spec$mcmc_chain, chains = l_spec$mcmc_chain,
+    refresh = 100, show_exceptions = F,
+    max_treedepth = 11
+  )
+  f_1$summary(variables = c("b", "cuts"))
+  
+  b_post <- f_1$draws(variables = c("b"), format = "matrix")
+  c_post <- f_1$draws(variables = c("cuts"), format = "matrix")
+  s_post <- f_1$draws(variables = c("sigma_u"), format = "matrix")
+  
+  n_draws <- nrow(b_post)
+  K <- ncol(c_post) + 1L
+  
+  predict_time_basis <- function(day, knots, boundary_knots) {
+    ns(day, knots = knots, Boundary.knots = boundary_knots)
+  }
+  
+  d_grid <- CJ(
+    day = seq(min(l_dat$d_obs$day), max(l_dat$d_obs$day), by = 1), 
+    trt = factor(l_spec$trt_lab, levels = l_spec$trt_lab), 
+    sorted = FALSE)
+  
+  tb <- predict_time_basis(d_grid$day, l_mod$knots, l_mod$bndry_knots)
+  ix_dis <- as.numeric(d_grid$trt == "dis")
+  ix_def <- as.numeric(d_grid$trt == "def")
+  
+  X_grid <- cbind(tb, tb * ix_dis, tb * ix_def)
+  # must match design matrix column order used to fit model
+  colnames(X_grid) <- colnames(l_mod$ld$X)   
+  
+  # symptom scores
+  state_levels <- sort(unique(l_dat$d_obs$state))
+  # get the category that we are using to summarise the symptom scores
+  cat_of_state <- cut(
+    state_levels,
+    breaks  = c(-Inf, 3, 6, 9, Inf),
+    labels  = c("minimal", "mild", "mod", "sev")
+  )
+  
+  # Marginal (population-averaged) category probabilities
+  # Nested Monte Carlo - for each posterior draw, simulate M draws of the
+  # random effect from its (stationary) marginal distribution, compute the
+  # category probabilities, and average over M -> per-draw estimate of the
+  # population-averaged probability. Posterior mean/CI is then taken across
+  # draws, so the reported interval reflects genuine posterior uncertainty,
+  # not simulation noise (M just needs to be "large enough" so if things are
+  # looking jittery then increase).
+  
+  # list of results for each combination of trt and day
+  l_results <- vector("list", nrow(d_grid))
+  i <- 1
+  M <- 200
+  for (i in seq_len(nrow(d_grid))) {
+    
+    # length n_draws
+    eta_fixed <- as.vector(X_grid[i, , drop = FALSE] %*% t(b_post))   
+    
+    # simulate random effects: row i uses marginal_sd[i], recycled across M reps
+    re_mat  <- matrix(
+      rnorm(M * n_draws, mean = 0, sd = rep(s_post, M)),
+      nrow = n_draws, ncol = M)
+    
+    eta_full <- re_mat + eta_fixed
+    
+    # length n_draws*M
+    eta_vec <- as.vector(eta_full) 
+    cut_draws_tiled <- c_post[rep(seq_len(n_draws), times = M), , drop = FALSE]
+    
+    cum_p <- sapply(seq_len(K - 1L), function(k) {
+      plogis(cut_draws_tiled[, k] - eta_vec)
+      })
+    cum_p <- cbind(0, cum_p, 1)
+    
+    # (n_draws*M) x K
+    state_p <- cum_p[, -1, drop = FALSE] - cum_p[, -(K + 1), drop = FALSE]  
+    
+    cat_p <- sapply(levels(cat_of_state), function(cat_lab) {
+      cols <- which(cat_of_state == cat_lab)
+      if (length(cols) == 1) state_p[, cols] else rowSums(state_p[, cols, drop = FALSE])
+    })
+    colnames(cat_p) <- levels(cat_of_state)
+    
+    # collapse the M simulations -> per-draw MC estimate of the marginal prob
+    cat_p_per_draw <- sapply(colnames(cat_p), function(cat_lab) {
+      rowMeans(array(cat_p[, cat_lab], dim = c(n_draws, M)))
+    })
+    
+    l_results[[i]] <- data.table(
+      day = d_grid$day[i],
+      trt = d_grid$trt[i],
+      state_lab = rep(colnames(cat_p_per_draw), each = n_draws),
+      prob = as.vector(cat_p_per_draw)
+    )
+  }
+  
+  d_pred_l <- rbindlist(l_results)
+  d_pred_l[, ix_draw := 1:.N, keyby = .(day, trt, state_lab)]
+  
+  d_pred_w <- dcast(d_pred_l, ix_draw + day + state_lab ~ trt, value.var = "prob")
+  d_pred_w[, state_lab := factor(state_lab, levels = l_spec$state_lab)]
+  d_pred_w[, delta_dis := dis - soc ]
+  d_pred_w[, delta_def := def - soc]
+  d_pred_smry_1 <- d_pred_w[, .(
+    delta_dis = sum(delta_dis),
+    delta_def = sum(delta_def)
+    ), keyby = .(ix_draw, state_lab)]
+  d_pred_smry_1[, .(
+    mu_delta_dis = mean(delta_dis),
+    mu_delta_def = mean(delta_def)
+    ), keyby = state_lab]
+  
+  d_pred_smry_2 <- d_pred_l[, .(p = sum(prob)), keyby = .(ix_draw, trt, state_lab)]
+  d_pred_smry_2[, .(mu = mean(p)), keyby = .(trt, state_lab)]
+  
+  d_pred_smry_3 <- d_pred_long[, .(
+    mu  = mean(prob),
+    q_025 = quantile(prob, 0.025),
+    q_975 = quantile(prob, 0.975)
+  ), by = .(day, trt, state_lab)]
+  
+  d_pred_smry_3[, state_lab := factor(state_lab, levels = c(l_spec$state_lab))]
+  
+  ggplot(d_pred_smry, aes(day, mu, colour = trt, fill = trt)) +
+    geom_ribbon(
+      aes(ymin = q_025, ymax = q_975),
+      alpha = 0.15, colour = NA) +
+    geom_line(aes(lty =  trt)) +
+    facet_wrap(~ state_lab) +
+    labs(y = "P(category)", x = "Day") 
+  #
+  
+  d_tbl <- dcast(
+    d_pred_smry[day %in% c(0, 7, 14, 21, 27)], 
+    day + state_lab ~ trt, value.var = "mu"
+    )
+  kableExtra::kbl(d_tbl, format = "simple")
+  
+  
+  d_tbl_1 <- copy(l_dat$d_obs)
   d_tbl_1[, state := factor(state, levels = 1:11)]
   d_tbl_1[, trt := factor(trt, levels = l_spec$trt_lab)]
   
@@ -574,15 +833,13 @@ sim19_ex_fig <- function(){
   d_tbl_1[state %in% 4:6, state_lab := "mild"]
   d_tbl_1[state %in% 7:9, state_lab := "mod"]
   d_tbl_1[state %in% 10:11, state_lab := "sev"]
-  d_tbl_1[, state_lab := factor(
-    state_lab, levels = c("minimal", "mild", "mod", "sev")
-  )]
+  d_tbl_1[, state_lab := factor(state_lab, levels = c("minimal", "mild", "mod", "sev"))]
   
   d_tbl_2 <- d_tbl_1[, .(.N), keyby = .(state_lab, trt, day)]
   d_grid <- CJ(
     trt = factor(c("soc", "dis", "def"), levels = l_spec$trt_lab),
     state_lab = unique(d_tbl_1$state_lab),
-    day = l_spec$symptom_days
+    day = sort(unique(d_tbl_1$day))
   )
   d_tbl_2 <- base::merge(
     d_grid, d_tbl_2,
@@ -590,14 +847,6 @@ sim19_ex_fig <- function(){
     all.x = T
   )
   d_tbl_2[is.na(N), N := 0]
-  # d_tbl_2[state %in% 1:3, state_lab := "minimal"]
-  # d_tbl_2[state %in% 4:6, state_lab := "mild"]
-  # d_tbl_2[state %in% 7:9, state_lab := "mod"]
-  # d_tbl_2[state %in% 10:11, state_lab := "sev"]
-  # d_tbl_2[, state_lab := factor(
-  #   state_lab, levels = c("minimal", "mild", "mod", "sev")
-  # )]
-  
   d_tbl_2 <- base::merge(
     d_tbl_2, 
     d_tbl_1[, .(N_unit = length(unique(id))), keyby = .(trt)],
@@ -605,95 +854,19 @@ sim19_ex_fig <- function(){
   )
   d_tbl_2[, prop := N/N_unit]
   
- 
+  brks <- sort(unique(d_tbl_1$day))
+  brks <- brks[seq(1, length(brks), by = 2)]
   p_1 <- ggplot(
     d_tbl_2, aes(x = day, y = prop, group = trt, lty = trt)) +
     geom_line(lwd = 0.4) +
-    geom_vline(xintercept = min(l_spec$rand_days), col = 2, lwd = 0.3) +
-    geom_vline(xintercept = max(l_spec$rand_days), col = 2, lwd = 0.3) +
     scale_linetype_discrete("") +
-    scale_x_continuous("", breaks = seq(1, max(d_tbl_1$day), by = 2)) +
+    scale_x_continuous("", breaks = brks) +
     scale_y_continuous("Proportion", limits = c(0, 1), breaks = seq(0, 1, by = 0.1)) +
-    facet_wrap(~state_lab, ncol = 1, labeller = label_both) +
+    facet_wrap(~state_lab, ncol = 2, labeller = label_both) +
     theme(
       legend.position = "bottom"
     )
-  # p_1
-  # View(d_cohort)
-  
-  p_2 <- ggplot(d_tbl_1, aes(fill = state_lab, x = day)) +
-    geom_bar(position = "fill") +
-    scale_fill_discrete("") +
-    scale_x_continuous("", breaks = seq(1, max(d_tbl_1$day), by = 5)) +
-    scale_y_continuous("", breaks = seq(0, 1, by = 0.1)) +
-    facet_wrap(~trt, ncol = 1) +
-    theme(
-      legend.position = "bottom"
-    )
-  p_1  + p_2
-  View(d_cohort)
- #
-  
-  
-  d_cohort[day > rand_day, .SD[1:28], keyby = id][, .(abx_days = sum(abx_today)), keyby = .(id, trt)]
-#    
-  
-}
-
-
-sim19_ex_mod <- function(){
-  
-  source("R/libs.R")
-  source("R/init.R")
-  source("R/util.R")
-  
-  # CFG
-  f_cfgsc <- file.path("./etc/sim19/cfg-sim19-v02.yml")
-  l_spec <- config::get(file = f_cfgsc)
-  l_spec <- update_sim19_cfg(l_spec)
-  l_spec$N_pt <- c(4000, 100, 100)
-  l_spec$t_0 <- seq_along(1:sum(l_spec$N_pt)) 
-  l_spec$is <- 1
-  l_spec$ie <- sum(l_spec$N_pt)
-  message("N: ", paste0(cumsum(l_spec$N_pt), collapse = ", "))
-  
-  # MODEL
-  l_dat <- sim19_cohort(l_spec)
-  d_cohort <- l_dat$d_cohort
-  d_obs <- l_dat$d_obs
-  m_1 <- cmdstanr::cmdstan_model("stan/sim19-v01.stan")
-  l_mod <- sim19_stan_data(d_obs, l_spec)
-  # f_1_optim <- m_1$optimize(data = l_mod, jacobian = TRUE)
-  # f_1 <- m_1$laplace(data = l_mod, mode = f_1_optim, draws = 2000, refresh = 0)
-  f_1 <- m_1$sample(
-    l_mod,
-    iter_warmup = l_spec$mcmc_warmup, iter_sampling = l_spec$mcmc_iter,
-    parallel_chains = l_spec$mcmc_chain, chains = l_spec$mcmc_chain,
-    refresh = 100, show_exceptions = F,
-    max_treedepth = 11
-  )
-  m_post <- f_1$draws(variables = l_spec$non_zero_pars, format = "matrix")
-  d_mu_v_tru <- data.table(
-    par = l_spec$non_zero_pars,
-    tru = c(l_spec$alpha, 
-            l_spec$b_prev[-1], 
-            l_spec$b_time_1, 
-            l_spec$b_time_2, 
-            l_spec$b_prev_x_time[-1], l_spec$b_trt_x_time[-1]
-    ),
-    mu = colMeans(m_post), 
-    lo = apply(m_post, 2, function(z){quantile(z, prob = 0.025)}),
-    hi = apply(m_post, 2, function(z){quantile(z, prob = 0.975)})
-  )
-  d_mu_v_tru[, cover := lo < tru & tru < hi]
-  kableExtra::kbl(d_mu_v_tru[], format = "simple", digits = 4)
-  # 
-  
-  
-  d_l_spec <- sim19_ex_sim(l_spec)
-  kableExtra::kbl(d_l_spec[], format = "simple")
-  
-  
+  p_1
 }
 
 
