@@ -29,7 +29,7 @@ default:
   # symptom score (0-10) we follow each pt from rand out to day 28
   # note the day from onset at which a pt gets randomised varies acros the sample
   # obs day 0 is the rand day for this pt then we go out daily for 28 days fu
-  obs_days: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27]
+  obs_days: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28]
   
   # ceasure abx from day 7 of of symptoms if symptoms < 3
   strat_dis_day: 7 
