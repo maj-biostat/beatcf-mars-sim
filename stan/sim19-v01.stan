@@ -32,26 +32,16 @@ transformed parameters {
 }
 
 model {
-  
-  
-  
   vector[N] eta;
   
   target += normal_lpdf(b | 0, 2.5);
-  
   // or induced dirichlet per betancourt if this is problemo.
   target += student_t_lpdf(cuts | 3, 0, 5);
-  
   target += normal_lpdf(u_raw | 0, 1);
   target += student_t_lpdf(sigma_u | 3, 0, 5);
   
-  
-  for (i in 1:N) {
-    eta[i] = X[i] * b + u[ix_id[i]];
-  }
-  
+  eta = X * b + u[ix_id];
   target += ordered_logistic_lpmf(y | eta, cuts);
-  
 }
 
 generated quantities {
@@ -59,9 +49,8 @@ generated quantities {
   array[N] int y_rep;
 
   {
-    vector[N] eta;
+    vector[N] eta = X * b + u[ix_id];
     for (n in 1:N) {
-      eta[n] = X[n] * b + u[ix_id[n]];
       log_lik[n] = ordered_logistic_lpmf(y[n] | eta[n], cuts);
       y_rep[n]   = ordered_logistic_rng(eta[n], cuts);
     }
