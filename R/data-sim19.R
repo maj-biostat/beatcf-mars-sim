@@ -668,22 +668,48 @@ sim19_ex_mod <- function(){
   l_spec$ie <- sum(l_spec$N_pt)
   message("N: ", paste0(cumsum(l_spec$N_pt), collapse = ", "))
   
-  # MODEL
+  # MODEL 
+  # m_1 <- cmdstanr::cmdstan_model("stan/sim19-v04.stan", cpp_options = list(stan_threads = TRUE))
   m_1 <- cmdstanr::cmdstan_model("stan/sim19-v01.stan")
+  # trying/failing to implemented embedded laplace approx
+  # m_2 <- cmdstanr::cmdstan_model("stan/sim19-v02.stan")
+  #
   
   l_dat <- sim19_cohort(l_spec)
+  # View(l_dat$d_obs)
   l_mod <- sim19_stan_data(l_dat$d_obs)
+  l_mod$ld$grainsize <- 1
   
-  # f_1_optim <- m_1$optimize(data = l_mod, jacobian = TRUE)
-  # f_1 <- m_1$laplace(data = l_mod, mode = f_1_optim, draws = 2000, refresh = 0)
+  # options(mc.cores = 1)
   f_1 <- m_1$sample(
     l_mod$ld,
     iter_warmup = l_spec$mcmc_warmup, iter_sampling = l_spec$mcmc_iter,
     parallel_chains = l_spec$mcmc_chain, chains = l_spec$mcmc_chain,
+    # threads_per_chain = 4, # for reduce_sum in v04
     refresh = 100, show_exceptions = F,
     max_treedepth = 11
   )
   f_1$summary(variables = c("b", "cuts"))
+  
+  # laplace - hard fail (inference is rubbish)
+  # f_2_optim <- m_1$optimize(data = l_mod$ld, jacobian = T)
+  # f_2 <- m_1$laplace(data = l_mod$ld, mode = f_1_optim, draws = 2000, refresh = 0)
+  # pathfinder - occasional fail 
+  # f_3 <- m_1$pathfinder(
+  #   l_mod$ld, num_paths=20,
+  #   single_path_draws=200,
+  #   history_size=50, max_lbfgs_iters=100,
+  #   refresh = 0, draws = 2000)
+  
+  # draws_1 <- f_1$draws(format = "matrix")
+  # draws_2 <- f_2$draws(format = "matrix")
+  # p_1 <- mcmc_hist(draws_1[, grep("^cuts\\[",      colnames(draws_1)), drop = FALSE]) 
+  # p_2 <- mcmc_hist(draws_2[, grep("^cuts\\[",      colnames(draws_2)), drop = FALSE])
+  # p_1 / p_2
+  # mcmc_dens_overlay(draws_1, pars = "sigma_u")
+  # mcmc_intervals(draws_1[, grep("^cuts\\[",      colnames(draws_1)), drop = FALSE]) 
+  # mcmc_areas(draws, pars = c("alpha", "beta"))
+  # mcmc_trace(draws, pars = "alpha", n_warmup = 1000)
   
   b_post <- f_1$draws(variables = c("b"), format = "matrix")
   c_post <- f_1$draws(variables = c("cuts"), format = "matrix")
@@ -793,7 +819,7 @@ sim19_ex_mod <- function(){
   d_pred_smry_2 <- d_pred_l[, .(p = sum(prob)), keyby = .(ix_draw, trt, state_lab)]
   d_pred_smry_2[, .(mu = mean(p)), keyby = .(trt, state_lab)]
   
-  d_pred_smry_3 <- d_pred_long[, .(
+  d_pred_smry_3 <- d_pred_l[, .(
     mu  = mean(prob),
     q_025 = quantile(prob, 0.025),
     q_975 = quantile(prob, 0.975)
@@ -801,7 +827,7 @@ sim19_ex_mod <- function(){
   
   d_pred_smry_3[, state_lab := factor(state_lab, levels = c(l_spec$state_lab))]
   
-  ggplot(d_pred_smry, aes(day, mu, colour = trt, fill = trt)) +
+  ggplot(d_pred_smry_3, aes(day, mu, colour = trt, fill = trt)) +
     geom_ribbon(
       aes(ymin = q_025, ymax = q_975),
       alpha = 0.15, colour = NA) +
@@ -811,7 +837,7 @@ sim19_ex_mod <- function(){
   #
   
   d_tbl <- dcast(
-    d_pred_smry[day %in% c(0, 7, 14, 21, 27)], 
+    d_pred_smry_3[day %in% c(0, 7, 14, 21, 27)], 
     day + state_lab ~ trt, value.var = "mu"
     )
   kableExtra::kbl(d_tbl, format = "simple")
@@ -856,16 +882,20 @@ sim19_ex_mod <- function(){
   
   brks <- sort(unique(d_tbl_1$day))
   brks <- brks[seq(1, length(brks), by = 2)]
-  p_1 <- ggplot(
-    d_tbl_2, aes(x = day, y = prop, group = trt, lty = trt)) +
-    geom_line(lwd = 0.4) +
-    scale_linetype_discrete("") +
-    scale_x_continuous("", breaks = brks) +
-    scale_y_continuous("Proportion", limits = c(0, 1), breaks = seq(0, 1, by = 0.1)) +
-    facet_wrap(~state_lab, ncol = 2, labeller = label_both) +
-    theme(
-      legend.position = "bottom"
-    )
+  
+  p_1 <- ggplot(d_pred_smry_3, aes(day, mu, colour = trt, fill = trt)) +
+    geom_ribbon(
+      aes(ymin = q_025, ymax = q_975),
+      alpha = 0.15, colour = NA) +
+    geom_line(aes(lty =  trt)) +
+    geom_point(
+      data = d_tbl_2,
+      aes(x = day, y = prop, group = trt, col = trt),
+      inherit.aes = F
+    ) +
+    facet_wrap(~ state_lab) +
+    labs(y = "P(category)", x = "Day") 
+
   p_1
 }
 
