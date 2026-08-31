@@ -306,8 +306,7 @@ sim19_stan_data <- function(dd, l_spec){
   dd[, y := match(score, l_spec$score)]
   
   # basic - might be more refined with actual analysis
-  df_time <- 4
-  tb_1 <- ns(dd$day, df = df_time, Boundary.knots = range(dd$day))
+  tb_1 <- ns(dd$day, df = l_spec$df_time, Boundary.knots = range(dd$day))
   
   knots <- attr(tb_1, "knots")
   bndry_knots <- attr(tb_1, "Boundary.knots")
@@ -321,9 +320,9 @@ sim19_stan_data <- function(dd, l_spec){
   # zero rows for non-def observations
   X_def  <- tb_1 * def_ind   
   
-  colnames(X_time) <- paste0("time_b", seq_len(df_time))
-  colnames(X_dis)  <- paste0("dis_x_time_b", seq_len(df_time))
-  colnames(X_def)  <- paste0("def_x_time_b", seq_len(df_time))
+  colnames(X_time) <- paste0("time_b", seq_len(l_spec$df_time))
+  colnames(X_dis)  <- paste0("dis_x_time_b", seq_len(l_spec$df_time))
+  colnames(X_def)  <- paste0("def_x_time_b", seq_len(l_spec$df_time))
   
   X <- cbind(X_time, X_dis, X_def)
   
@@ -334,7 +333,7 @@ sim19_stan_data <- function(dd, l_spec){
     trt = l_spec$trt_lab
   )
   
-  tb_2 <- ns(d_grid$day, df = df_time, Boundary.knots = range(d_grid$day))
+  tb_2 <- ns(d_grid$day, df = l_spec$df_time, Boundary.knots = range(d_grid$day))
   
   # same again but using tb_2 and grid
   dis_ind <- as.numeric(d_grid$trt == "dis")
@@ -342,9 +341,9 @@ sim19_stan_data <- function(dd, l_spec){
   X_time <- tb_2
   X_dis  <- tb_2 * dis_ind   
   X_def  <- tb_2 * def_ind   
-  colnames(X_time) <- paste0("time_b", seq_len(df_time))
-  colnames(X_dis)  <- paste0("dis_x_time_b", seq_len(df_time))
-  colnames(X_def)  <- paste0("def_x_time_b", seq_len(df_time))
+  colnames(X_time) <- paste0("time_b", seq_len(l_spec$df_time))
+  colnames(X_dis)  <- paste0("dis_x_time_b", seq_len(l_spec$df_time))
+  colnames(X_def)  <- paste0("def_x_time_b", seq_len(l_spec$df_time))
   X_grid <- cbind(X_time, X_dis, X_def)
   
   # compound symmetry (random intercept)

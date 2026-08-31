@@ -169,6 +169,13 @@ run_trial <- function(
       
     }
     
+    if(is.null(l_spec$spline_spec)){
+      l_spec$spline_spec <- list(
+        knots = l_mod$knots,
+        bndry_knots = l_mod$bndry_knots
+      )
+    }
+    
     # laplace just doesn't work for this setup so use hmc :(
     # slow...
     
@@ -177,7 +184,7 @@ run_trial <- function(
         l_mod$ld,
         iter_warmup = l_spec$mcmc_warmup, iter_sampling = l_spec$mcmc_iter,
         parallel_chains = l_spec$mcmc_chain, chains = l_spec$mcmc_chain,
-        refresh = 0, show_exceptions = F,
+        refresh = 100, show_exceptions = F,
         max_treedepth = 11
       )
     }
@@ -275,7 +282,7 @@ run_trial <- function(
       
       # posterior
       d_post <- rbind(
-        d_pred_l,
+        d_post,
         cbind(ic = l_spec$ic, d_pred_l)
       )
       
@@ -393,7 +400,7 @@ run_trial <- function(
     d_post_smry_2 = d_post_smry_2,
     d_post_smry_3 = d_post_smry_3,
     # full posterior 
-    d_post <- d_post,
+    d_post = d_post,
     stop_at = stop_at,
     l_spec = l_spec
   )
@@ -424,11 +431,10 @@ run_sim19 <- function(){
   
   ## LOOP -------
   
-  
   log_info("Start simulation")
   
   r <- pbapply::pblapply(
-    X=1:l_spec$nsim, cl = l_spec$mc_cores, FUN=function(ix) {
+    X=1:1, cl = l_spec$mc_cores, FUN=function(ix) {
       log_info("Simulation ", ix);
       
       if(ix %in% l_spec$ex_trial_ix){
@@ -453,8 +459,13 @@ run_sim19 <- function(){
   Sys.sleep(10)
   
   # data from each simulated trial
-  d_all <- rbindlist(lapply(1:length(r), function(i){ 
-    r[[i]]$d_all
+  d_all_dgp <- rbindlist(lapply(1:length(r), function(i){ 
+    r[[i]]$d_all_dgp
+  } ), idcol = "sim")
+  
+  # data from each simulated trial
+  d_all_obs <- rbindlist(lapply(1:length(r), function(i){ 
+    r[[i]]$d_all_obs
   } ), idcol = "sim")
   
   d_post_smry_1 <- rbindlist(lapply(1:length(r), function(i){ 
@@ -469,28 +480,20 @@ run_sim19 <- function(){
     r[[i]]$d_post_smry_3
   } ), idcol = "sim")
   
-  d_post_smry_4 <- rbindlist(lapply(1:length(r), function(i){ 
-    r[[i]]$d_post_smry_4
+  d_post <- rbindlist(lapply(1:length(r), function(i){ 
+    r[[i]]$d_post
   } ), idcol = "sim")
   
-  d_post_par <- rbindlist(lapply(1:length(r), function(i){ 
-    r[[i]]$d_post_par
-  } ), idcol = "sim")
-  
-  d_post_sop <- rbindlist(lapply(1:length(r), function(i){ 
-    r[[i]]$d_post_sop
-  } ), idcol = "sim")
   
   l_spec$toc <- toc()
   l <- list(
     l_spec = l_spec,
-    d_all = d_all,
+    d_all_dgp = d_all_dgp,
+    d_all_obs = d_all_obs,
     d_post_smry_1 = d_post_smry_1,
     d_post_smry_2 = d_post_smry_2,
     d_post_smry_3 = d_post_smry_3,
-    d_post_smry_4 = d_post_smry_4,
-    d_post_par = d_post_par,
-    d_post_sop = d_post_sop
+    d_post = d_post
   )
   
   toks <- unlist(tstrsplit(args[2], "[-.]"))
@@ -499,7 +502,7 @@ run_sim19 <- function(){
   fname <- paste0("data/sim19/sim19-", toks[5],  "-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".qs")
   
   message("fname is ", fname)
-  qs::qsave(l, file = fname)
+  qs2::qs_save(l, file = fname)
   
   
   message("saved")
