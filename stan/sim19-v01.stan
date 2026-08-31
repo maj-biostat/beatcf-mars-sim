@@ -13,6 +13,19 @@ data {
   array[N] int<lower=1, upper=K> y;    
   // subject index for each row
   array[N] int<lower=1, upper=N_id> ix_id;   
+  
+  // grid for prediction - in order to compute the occupancy probs and from 
+  // their the expected time in each state, we need to have the marginal prob 
+  // on each day, not just the subset that we observe 
+  int<lower=1> N_grid;
+  // prediction design matrix (day x trt grid), which nees to be setup the
+  // SAME way as X
+  matrix[N_grid, P] X_grid;   
+  // inner MC reps to integrate over the random-intercept distribution
+  // you cannot just set the re to zero or take a single draw, we need to sample
+  // from an adequately sized population
+  int<lower=1> M;             
+                              
 }
 
 parameters {
@@ -55,4 +68,39 @@ generated quantities {
       y_rep[n]   = ordered_logistic_rng(eta[n], cuts);
     }
   }
+  
+  
+  
+  // p_score[g, k] = population-averaged P(state = k) at grid point g,
+  // for this posterior draw.
+  matrix[N_grid, K] p_score;
+
+  {
+    vector[N_grid] eta_fixed = X_grid * b;
+
+    for (g in 1:N_grid) {
+      vector[K] acc = rep_vector(0, K);
+
+      for (m in 1:M) {
+        real eta_sim = eta_fixed[g] + normal_rng(0, sigma_u);
+
+        vector[K - 1] cum_p;
+        for (k in 1:(K - 1)) {
+          cum_p[k] = inv_logit(cuts[k] - eta_sim);
+        }
+
+        vector[K] p;
+        p[1] = cum_p[1];
+        for (k in 2:(K - 1)) {
+          p[k] = cum_p[k] - cum_p[k - 1];
+        }
+        p[K] = 1 - cum_p[K - 1];
+
+        acc += p;
+      }
+
+      p_score[g] = to_row_vector(acc / M);
+    }
+  }
+  
 }

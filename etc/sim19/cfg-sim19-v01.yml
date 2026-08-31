@@ -7,7 +7,9 @@ default:
   mcmc_chain: 1
   # redraws for effect calculation
   mcmc_B: 1000
-  mcmc_type: "laplace" # "hmc" or "laplace"
+  # "hmc", "pathfinder" or "gam"
+  mcmc_type: "hmc"    
+  mcmc_re_draws: 200
   
   # example trials
   nex: 4
@@ -28,12 +30,12 @@ default:
   # this is the days (starting at randomisation) that we observe the pt
   # symptom score (0-10) we follow each pt from rand out to day 28
   # note the day from onset at which a pt gets randomised varies acros the sample
-  # obs day 0 is the rand day for this pt then we go out daily for 28 days fu
+  # obs day 0 is the rand day for this pt then we go out daily for 28 days post
+  # randomisation
   obs_days: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28]
   
-  # ceasure abx from day 7 of of symptoms if symptoms < 3
+  # cease abx from day 7 of of symptoms if symptoms < 3
   strat_dis_day: 7 
-  
   # delay abx after rand to 7th day of symptoms if score is >= 6
   # delay abx after rand to 10th day of symptoms if score is >= 3
   strat_def_day: 7 
