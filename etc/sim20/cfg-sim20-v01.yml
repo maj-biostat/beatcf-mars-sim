@@ -1,0 +1,138 @@
+default:
+  # type i error needs to be evaluated at the ni boundary (not at zero)
+  desc: "Defer at NI Boundary (type-I wrt NI)"
+  nsim: 10
+  mc_cores: 40
+  mcmc_warmup: 1000
+  mcmc_iter: 1000
+  mcmc_chain: 1
+  # redraws for effect calculation
+  mcmc_B: 1000
+  # "hmc", "pathfinder" or "gam"
+  mcmc_type: "hmc"   
+  # for averaging over random effect for our predictor grid
+  # think of as a typical population
+  mcmc_re_draws: 200
+  
+  # example trials
+  nex: 4
+  # enrolment
+  N_pt: [400, 100, 100]
+  pt_per_day: 1.2
+  ramp_up_days: 60
+  
+  # administrative censor
+  followup: 720
+  followup_dec: 28
+  # take day 1 as the first day of the exacerbation (the previous day you were)
+  # not having an exacerbation
+  # the time effects are aware that the first day of exacerbation is tagged as
+  # 1 and deduct 1 so that everything starts at zero.
+  symptom_days: [1, 34]
+  rand_days: [4, 6]
+  # this is the days (starting at randomisation) that we observe the pt
+  # symptom score (0-10) we follow each pt from rand out to day 28
+  # note the day from onset at which a pt gets randomised varies acros the sample
+  # obs day 0 is the rand day for this pt then we go out daily for 28 days post
+  # randomisation
+  obs_days: [0, 3, 6, 9, 12, 15, 18, 21, 24, 27]
+  
+  # cease abx from day 7 of of symptoms if symptoms < 3
+  strat_dis_day: 7 
+  # delay abx after rand to 7th day of symptoms if score is >= 6
+  # delay abx after rand to 10th day of symptoms if score is >= 3
+  strat_def_day: 7 
+  
+  state_lab: ["minimal", "mild", "mod", "sev"]
+  # controls which trt can be allocated
+  trt_active: [1, 1, 1]
+  trt_lab: ["soc", "dis", "def"]
+  
+  # 0-2: minimal No symptoms beyond usual and no problems undertaking usual activity 
+  # 3-5: mild Increase in usual symptoms, no impact on daily activity 
+  # 6-8: mod Increase in usual symptoms, reducing ability for daily activity 
+  # 9-10: sev Increase in usual symptoms and hospitalisation 
+  
+  # note: in order to map states to usual indicies into matrices etc, I assume
+  # that that the state is reported as 1:11 so that I take it to be that
+  
+  # 1-3 minimal
+  # 4-6 mild
+  # 7-9 mod
+  # 10-11 sev
+
+  df_time: 4
+
+  p_init: [
+    0.001, 0.001, 0.001, 
+    0.05, 0.05, 0.09, 
+    0.15, 0.3, 0.35,
+    0.004, 0.003
+    ]
+  # alpha is derived from p_init
+  
+  # The time in state is calculated as a sum of the sops by day up to day 28.
+
+  # higher lp -> worse outcomes (shifts probability toward "severe", away from "none").
+ 
+  # *******
+  # For type one evaluation we want a treatment effect that would induce
+  # a diff in expected sojourn times in the none state equal to the NI margin.
+  # However, if any other simulation parameter changes, the treatment effect
+  # on the log odds scale will need to be revised in order to continue to
+  # induce the same NI margin in terms of diff in times.
+  # See function sim18_calibrate_trt
+
+  b_prev: [
+    0.0, 0.0, 0.0, 
+    0.1, 0.1, 0.1, 
+    0.2, 0.2, 0.2, 
+    0.3, 0.3
+    ]  
+  
+  # time is just a simple linear effect on the relevant scale
+  # which is probably quite artificial but the previous state 
+  # and the interaction of previous state with time is assumed
+  # to be the main force driving variation in temporal dynamics
+  
+  # in absence of abx trt, we expect people, on avg, to get more severe
+  # symptoms over the follow up period
+  b_time_pre_trt: 0.05  
+  # once you start any abx, the time trend will start to weaken and eventually
+  # go negative so that the tendency is towards recovery
+  b_time_post_trt: [-0.35, 0.001]
+  
+  # discontinue is a modifier to the temporal progression of recovery 
+  # degrades the recovery process once abx is stopped
+  b_trt_dis: 0.0 # 0.02
+  
+  # degrades symptom progression and delays the recovery process until abx is
+  # started
+  b_trt_def: 0.0 # 0.02
+  
+  # prev state x time interaction 
+  # permits non-homogenous structure such that states may become either more 
+  # or less sticky over time.
+  b_prev_x_time: [
+    0.0, 0.0, 0.0, 
+    0.0, 0.0, 0.0, 
+    0.0, 0.0, 0.0, 
+    0.0, 0.0
+    ] # [0.0, -0.05, 0.1, 0.35]  
+  
+  # decision reference values - think of these as the non-inferiority margins
+  
+  # will not tolerate expected total time in exacerbation to be more than 
+  # NOTE - for type i error evaluation this has to align with a treatment 
+  # effect that induces an appropriate change in sojourn times across trt.
+  dec_delta_ni: 1.0
+  
+  # could equivalently say that we will not tolerate the same amount of days
+  # less of health.
+  
+  # decision probability thresholds - 
+  
+  # level of certainty we require to make claims
+  dec_thresh_ni: 0.98
+  dec_thresh_fut: 0.65
+    

@@ -1,5 +1,6 @@
 # up to model fit, just got 
 # sim20_ex_1 working laplace takes about 15 secs to fit.
+# perhaps try to implement the gam as per sim19 but then 
 # next is to work through the decisions analogous to the way it is done in chilli
 
 
@@ -169,12 +170,12 @@ sim20_run_trial <- function(
     l_trt_status = sim20_trt_status_init(),
     # function that runs analyses and returns revised domain allocations
     # once decision threshold realised
-    fn_decision = sim20_decision,
+    fn_decision = sim20_dec,
     # data processing function - put the row level data into a list format 
     # suitable for the stan model
     fn_data = sim20_stan_data,
     # fit the model and transform the posterior into the contrasts we need
-    fn_stanfit = sim20_stan_fit
+    fn_stanfit = sim20_fit
 ){
   
   log_info("sim20_run_trial: starting trial ", l_spec$ix_sim)
@@ -188,45 +189,73 @@ sim20_run_trial <- function(
   
   l_res <- vector("list", length(l_spec$n_batch))
   
+  # initialise the decision state on contrasts of interest
+  l_dec <- sim20_contr_status_init()
+  
   # patients enrolled to date
   n_enrol <- 0L
-  i <- batch <- 1
   
   for (i in seq_along(l_spec$n_batch)) {
     
     # patient index range for this batch
-    l_spec$ix_batch <- i
+    l_spec$batch <- i
     l_spec$is <- n_enrol + 1L
     l_spec$ie <- n_enrol + l_spec$n_batch[i]
     n_enrol   <- l_spec$ie
     
-    l_dat <- sim20_batch(l_spec, l_trt_status = l_trt_status)
+    l_dat <- sim20_batch(l_spec, l_trt_status)
     
     d_all_dgp <- rbind(d_all_dgp, l_dat$d_cohort)
     d_all_obs <- rbind(d_all_obs, l_dat$d_obs)
     
-    # analysis after cohort i. 
-    l_dec <- fn_decision(
-      dd = d_all_obs, l_trt_status, l_spec, fn_data, fn_stanfit
+    # data.table passes by reference. If you do not copy you will end up with 
+    # any column additions that were done to dd.
+    l_res[[i]] <- fn_decision(
+      dd = copy(d_all_obs), l_trt_status, l_spec, l_dec, fn_data, fn_stanfit
     )
     
+    l_trt_status <- l_res[[i]]$l_trt_status_new
+    l_dec       <- l_res[[i]]$l_dec_new
     
+    d_cum_dec <- rbind(d_cum_dec, l_res[[i]]$d_dec)
+    
+    # if all domains have been resolved then we exit the loop and return 
+    # results to this point under the assumption that all domains would be 
+    # closed to future enrolment. a domain is resolved once a single arm 
+    # remains, either because the winner becomes routine or because we 
+    # revert to standard care.
+    if (l_spec$stop_when_resolved && sim20_trt_all_closed(l_dec)) {
+      log_info("sim20_run_trial: All trt arms closed bar soc ", i)
+      break
+    }
     
   }
   
-  # drop any analyses we did not get to
+  l_res <- l_res[seq_len(i)]
+  
+  log_info("sim_05_run_trial: finished trial ", l_spec$ix_sim)
+  
   list(
     d_all_dgp = d_all_dgp,
     d_all_obs = d_all_obs,
-    l_res = l_res
+    d_cum_dec = d_cum_dec,
+    
+    # includes the domain state entering and after each analysis
+    l_res = l_res,
+    
+    # final locked decisions and allocation weights
+    l_dec = l_dec,
+    l_trt_status = l_trt_status,
+    
+    n_enrol = n_enrol
   )
 }
 
 # Data -------
 
-sim20_batch <- function(
+sim20_batch_orig <- function(
     l_spec,
-    l_trt_status = sim_05_domain_state_open()
+    l_trt_status = sim20_trt_status_init()
 ){
   
   l_mod_par <- l_spec[[paste0(l_spec$mod, "_par")]]
@@ -446,7 +475,7 @@ sim20_batch <- function(
     }
   }
   
-  d_btch[, batch := l_spec$ix_batch]
+  d_btch[, batch := l_spec$batch]
   d_btch[, score := score]
   d_btch[, abx_today := abx_today]
   d_btch[, eta := eta]
@@ -488,6 +517,294 @@ sim20_batch <- function(
 }
 
 
+sim20_batch <- function(
+    l_spec,
+    l_trt_status = sim20_trt_status_init()
+){
+  
+  l_mod_par <- l_spec[[paste0(l_spec$mod, "_par")]]
+  
+  id_batch <- l_spec$is:l_spec$ie
+  N_batch  <- length(id_batch)
+  
+  # trt assignment
+  trt_assig <- sample(
+    names(l_trt_status$d1), N_batch, replace = TRUE, prob = l_trt_status$d1)
+  
+  # what day (or days) of symptoms do they get randomised?
+  if(length(l_spec$rand_days) == 1){
+    pt_rand_day <- rep(l_spec$rand_days, N_batch)
+  } else {
+    pt_rand_day <- sample(l_spec$rand_days, size = N_batch, replace = T)  
+  }
+  
+  # cohort data
+  d_btch <- data.table(
+    # max symptom days is the entire illness duration
+    id  = rep(id_batch, each = l_spec$max_symptom_days),
+    day = rep(l_spec$symptom_days, times = N_batch),
+    trt = rep(trt_assig, each = l_spec$max_symptom_days),
+    rand_day = rep(pt_rand_day, each = l_spec$max_symptom_days)
+  )
+  # enrolment time (day)
+  d_btch[, t0 := l_spec$t0[id]]
+  
+  n_row <- nrow(d_btch)
+  day_vec <- d_btch$day
+  # row index of the first day (onset) for each patient
+  ix_first <- seq(1L, by = l_spec$max_symptom_days, length.out = N_batch)
+  
+  # symptom score over entire duration of exacerbation (we don't see all of these)
+  score <- integer(n_row)
+  # initial states
+  score[ix_first] <-
+    sample(l_spec$symptom_score, N_batch, replace = T, prob = l_mod_par$p_init)
+  
+  # cache coefficients
+  b_prev <- l_mod_par$b_prev
+  b_prev_x_time <- l_mod_par$b_prev_x_time
+  alpha <- l_mod_par$alpha
+  
+  # linear predictor and its components (not defined on the first day)
+  abx_today <- numeric(n_row)
+  na_first <- function(){
+    v <- numeric(n_row)
+    v[ix_first] <- NA_real_
+    v
+  }
+  eta <- na_first()
+  par_prev <- na_first()
+  par_time_pre_trt <- na_first()
+  par_time_post_trt <- na_first()
+  par_trt_dis <- na_first()
+  par_trt_def <- na_first()
+  par_prev_x_time <- na_first()
+  
+  i <- 1
+  for(i in seq_len(N_batch)) {
+    
+    
+    first <- (i - 1L) * l_spec$max_symptom_days + 1L
+    last  <- first + l_spec$max_symptom_days - 1L
+    rows  <- (first + 1L):last
+    
+    # abx use and the time/trt components of the lp do not depend on the 
+    # state so are worked out for the patient up front
+    sch <- sim20_batch_abx(
+      rand_day = pt_rand_day[i], 
+      trt = trt_assig[i], 
+      l_spec, 
+      day_seq = day_vec[rows])
+    abx_today[rows] <- sch$abx_today
+    
+    for(k in seq_along(rows)) {
+      
+      r <- rows[k]
+      prev <- score[r - 1L]
+      # we deduct 1 from tt so that on day 2 there is only one unit
+      # increment of the linear effect 
+      tt   <- day_vec[r] - 1
+      
+      lp <-
+        # no immediate shift associated with trt but rather 
+        # progressive effect over time
+        b_prev[prev] +
+        sch$pre[k] +
+        # this is the change in trajectory resulting from being put onto soc abx
+        sch$post[k] +
+        
+        # treatment effects are progressive but cannot apply before rand
+        sch$dis[k] +
+        sch$def[k] +
+        
+        # permit non-homogeneous progression of trans matrices
+        b_prev_x_time[prev] * tt
+      
+      # cumulative probs P(score <= k) 
+      p <- plogis(alpha - lp)
+      
+      # inverse cdf draw. score is 1 + number of cumulative probs <= u
+      u <- runif(1)
+      score[r] <- 1L + as.integer(sum(u >= p))
+      
+      eta[r] <- lp
+      par_prev[r] <- b_prev[prev]
+      par_time_pre_trt[r] <- sch$pre[k]
+      par_time_post_trt[r] <- sch$post[k]
+      par_trt_dis[r] <- sch$dis[k]
+      par_trt_def[r] <- sch$def[k]
+      par_prev_x_time[r] <- b_prev_x_time[prev] * tt
+    }
+  }
+  
+  d_btch[, batch := l_spec$batch]
+  d_btch[, score := score]
+  d_btch[, abx_today := abx_today]
+  
+  d_btch[, eta := eta]
+  d_btch[, par_prev := par_prev]
+  d_btch[, par_time_pre_trt := par_time_pre_trt]
+  d_btch[, par_time_post_trt := par_time_post_trt]
+  d_btch[, par_trt_dis := par_trt_dis]
+  d_btch[, par_trt_def := par_trt_def]
+  d_btch[, par_prev_x_time := par_prev_x_time]
+  
+  # View(d_btch)
+  
+  d_obs <- copy(d_btch[, .(
+    id, day_of_sympt = day, trt, rand_day, t0, score, abx_today
+  )])
+  setorder(d_obs, id, day_of_sympt)
+  
+  # Need to compute previous score and previous day before we subset
+  # otherwise we will end up referencing day 7 as the previous day from day 14
+  d_obs[, `:=`(
+    prev_state = data.table::shift(score, 1L),
+    prev_day   = data.table::shift(day_of_sympt, 1L)
+  ), by = id]
+  
+  # now we cut the obs down to be only from the day of rand
+  d_obs <- d_obs[day_of_sympt >= rand_day, .SD, keyby = id]
+  
+  # recast the day_of_sympt in terms of observation days
+  d_obs[, day := day_of_sympt - rand_day]
+  d_obs <- d_obs[day %in% l_spec$obs_days]
+  d_obs[day == 0, prev_state := NA_integer_]
+  d_obs[ , prev_day := NULL]
+  
+  list(
+    d_btch = d_btch,
+    d_obs    = d_obs
+  )
+}
+
+# Abx use and the time and treatment components of the linear predictor for a 
+# patient on each day of symptoms in day_seq (days after onset, excluding the
+# first). None of these depend on the state so no state path is needed. Used 
+# by the cohort generator and the calibration (true expected durations).
+#
+# The linear predictor on a day is
+#   b_prev[prev] + pre + post + dis + def + b_prev_x_time[prev] * tt
+#   pre:  time trend before abx (b_time_pre_trt)
+#   post: change in trajectory once on abx (quadratic in days on trt)
+#   dis:  deterioration after abx is discontinued (dis arm)
+#   def:  deterioration while abx is deferred (def arm)
+# offset is pre + post + dis + def
+sim20_batch_abx <- function(
+    rand_day, trt, l_spec, day_seq
+) {
+  
+  l_mod_par <- l_spec[[paste0(l_spec$mod, "_par")]]
+  
+  n <- length(day_seq)
+  abx_today <- numeric(n)
+  pre  <- numeric(n)
+  post <- numeric(n)
+  dis  <- numeric(n)
+  def  <- numeric(n)
+  
+  total_abx_days <- 0
+  abx_completed  <- 0
+  deferred_days  <- 0
+  
+  for (j in seq_len(n)) {
+    
+    day_of_sympt <- day_seq[j]
+    tt <- day_of_sympt - 1
+    # how many days are we from rand?
+    tt_day_from_rand <- max(day_of_sympt - rand_day, 0)
+    
+    b_trt_dis_term <- 0
+    b_trt_def_term <- 0
+    beta_time_post_trt <- 0
+    
+    if (trt == "soc") {
+      abx_today[j] <- as.integer(
+        # abx has been started
+        tt_day_from_rand > 0 & 
+          # abx is course is not yet finished
+          !abx_completed)
+      
+      # post treatment time trend can quadratic
+      beta_time_post_trt <- as.integer(abx_today[j] | abx_completed) * (
+        l_mod_par$b_time_post_trt[1] * tt_day_from_rand +
+          l_mod_par$b_time_post_trt[2] * tt_day_from_rand^2
+      )
+      total_abx_days <- sum(abx_today[1:j])
+      abx_completed  <- as.integer(total_abx_days >= 14)
+    }
+    
+    if (trt == "def") {
+      # deferred until they have had at least 7 days of symptoms from onset
+      # and have passed randomisation
+      abx_today[j] <- as.integer(
+        # abx trt has been assigned and could be active
+        tt_day_from_rand > 0 &
+          # symptoms days from onset has passed the threshold days
+          tt >= l_spec$strat_def_day &
+          # we have not already had a course of abx (no stop/start)
+          !abx_completed
+      )
+      # accumulator - every day we could have received abx as have been rand
+      # but held off because there hadn't yet been the required number of days 
+      # from onset to trigger the use of abx
+      deferred_days <- deferred_days +
+        as.integer(tt_day_from_rand > 0 & tt < l_spec$strat_def_day)
+      days_on_trt <- as.integer(tt >= l_spec$strat_def_day) *
+        max(tt_day_from_rand - deferred_days, 0)
+      # we assume some deleterious impact of not starting treatment soon enough
+      # and the effect impacts the early stages of recovery
+      b_trt_def_term <- l_mod_par$b_trt_def * deferred_days
+      
+      # post treatment time trend can quadratic
+      # for deferred it contributes only from when when abx was started
+      beta_time_post_trt <- as.integer(abx_today[j] | abx_completed) * (
+        l_mod_par$b_time_post_trt[1] * days_on_trt +
+          l_mod_par$b_time_post_trt[2] * days_on_trt^2
+      )
+      total_abx_days <- sum(abx_today[1:j])
+      abx_completed  <- as.integer(total_abx_days >= 14)
+    }
+    
+    if (trt == "dis") {
+      # only assume pt recvs abx if tt_day_from_rand < 7 
+      # abx_completed is used to keep the post trt time trend in place even
+      # after the pt finishes trt
+      abx_today[j] <- as.integer(
+        # we have started abx treatment
+        tt_day_from_rand > 0 &
+          # total days of rand less than reduced abx course of 7 days
+          tt_day_from_rand <= l_spec$strat_dis_day &
+          # the single abx course has not been completed yet (no stop/start)
+          !abx_completed
+      )
+      # count of days after discontining 
+      # e.g. 9 days after rand with discontinue at 7 days = 2 days since discontinued
+      days_after_discon <- max(tt_day_from_rand - l_spec$strat_dis_day, 0)
+      # once pt stops assume deterioration in their sym relative to soc
+      b_trt_dis_term <- l_mod_par$b_trt_dis * days_after_discon
+      
+      beta_time_post_trt <- as.integer(abx_today[j] | abx_completed) * (
+        l_mod_par$b_time_post_trt[1] * tt_day_from_rand +
+          l_mod_par$b_time_post_trt[2] * tt_day_from_rand^2
+      )
+      total_abx_days <- sum(abx_today[1:j])
+      # for discontinue, we assume abx completed if it runs for 7 days
+      abx_completed  <- as.integer(total_abx_days >= 7)
+    }
+    
+    pre[j]  <- l_mod_par$b_time_pre_trt * tt
+    post[j] <- beta_time_post_trt
+    dis[j]  <- b_trt_dis_term
+    def[j]  <- b_trt_def_term
+  }
+  
+  list(
+    abx_today = abx_today, 
+    pre = pre, post = post, dis = dis, def = def,
+    offset = pre + post + dis + def
+  )
+}
 
 sim20_stan_data <- function(
     dd, l_spec, l_trt_status
@@ -581,65 +898,105 @@ sim20_stan_data <- function(
 # Decisions ------
 
 
-sim20_decision <- function(
+sim20_dec <- function(
     dd, 
     l_trt_status, 
     l_spec,
     l_dec, 
     fn_data = sim20_stan_data,
-    fn_stanfit = sim20_stan_fit
+    fn_stanfit = sim20_fit
 ){
   
-  # fit model and extract relevant contrasts
+  # fit model and extract relevant posterior elements
   l_fit <- fn_stanfit(
     dd, fn_data, l_spec, l_trt_status
   )
   
-  # for each of the contrasts:
-  # mod/sev days compression minus soc  
-  # mod/sev days cs minus soc  
-  # mod/sev days ns minus soc  
-  # mod/sev days ns minus cs  
-  # work out the summary statistics including the prob superiority and 
-  # prob futility/inferiority...
-  d_smry <- sim_05_contrast_smry(d_contrast = l_fit$d_contrast, l_spec)
-  # next we evaluate the posterior probs against the sup/fut/inf decision margins 
-  # and thresholds. each comparison has to be set up separately because the
-  # domains are a bit different...
-  l_upd <- sim_05_dec_update(d_smry, l_dec, l_spec, batch)
+  # update the decision state based on current state, 
+  # the posterior prob of ni/fut and the decision thresholds
+  l_dec_upd <- sim20_dec_upd(d_contr_smry = l_fit$d_contr_smry, l_dec, l_spec)
   
   # allocation weights for the next batch
-  l_dom_state_new <- sim_05_domain_state_update(
-    l_upd$l_dec, l_dom_state_open = sim_05_domain_state_open())
+  l_trt_status_new <- sim20_trt_status_upd(l_dec_upd$l_dec, l_trt_status)
   
-  d_dec <- copy(d_smry)
+  d_dec <- copy(l_fit$d_contr_smry)
   d_dec[, `:=`(
-    i_anlys = batch,
-    n_pt = uniqueN(d_cum_dat$id),
-    evaluated = unname(l_upd$evaluated[contrast]),
-    dec = unname(l_upd$l_dec$dec[contrast]),
-    i_dec = unname(l_upd$l_dec$i_anlys[contrast])
+    i_anlys = l_spec$batch,
+    n_pt = uniqueN(dd$id),
+    evaluated = unname(l_dec_upd$evaluated[contrast]),
+    dec = unname(l_dec_upd$l_dec$dec[contrast]),
+    i_dec = unname(l_dec_upd$l_dec$i_anlys[contrast])
   )]
   # TRUE if the decision was made at this analysis (as opposed to carried over)
   d_dec[, dec_now := !is.na(i_dec) & i_dec == i_anlys]
   setcolorder(d_dec, c("i_anlys", "n_pt", "contrast"))
   
   list(
-    l_dom_state_in = l_trt_status,
-    l_dom_state_new = l_dom_state_new,
-    l_dec_new = l_upd$l_dec,
+    l_trt_status_in = l_trt_status,
+    l_trt_status_new = l_trt_status_new,
+    l_dec_new = l_dec_upd$l_dec,
     d_dec = d_dec,
     # posterior summaries at this analysis for every trial (for reporting on 
     # recovered effects): direct parameters and durations in pain states
     l_smry = list(
-      d_par_smry = l_fit$d_par_smry,
-      d_dur_smry = l_fit$d_dur_smry
+      d_sop_smry = l_fit$d_sop_smry,
+      d_dur_smry = l_fit$d_dur_smry,
+      d_con_smry = l_fit$d_contr_smry
     ),
     # only keep the full posterior for the example trials
     l_fit = if(isTRUE(l_spec$return_posterior)) {
-      l_fit[c("f_1", "d_contrast", "d_dur_w", "d_sop_smry")] } else { NULL }
+      l_fit[c("f_1", "d_sop", "d_dur", "d_contr", "spline_spec")] } else { NULL }
   )
   
+}
+
+
+
+
+
+sim20_dec_upd <- function(
+    d_contr_smry, l_dec, l_spec
+){
+  
+  p_ni <- setNames(d_contr_smry$p_ni, d_contr_smry$contrast)
+  p_fut <- setNames(d_contr_smry$p_fut, d_contr_smry$contrast)
+  evaluated <- setNames(rep(FALSE, length(l_dec$dec)), names(l_dec$dec))
+  
+  eval_dec <- function(p_n, p_f, thr_n, thr_f){
+    if(p_n > thr_n) return("ni")
+    if(p_f > thr_f) return("fut")
+    NA_character_
+  }
+  
+  # need to refine this to prevent flip flopping...
+  lock <- function(l_dec, ct, r){
+    if(!is.na(r)){
+      l_dec$dec[[ct]] <- r
+      l_dec$i_anlys[[ct]] <- as.integer(l_spec$batch)
+    }
+    l_dec
+  }
+  
+  # which trt arms are active?
+  act <- sim20_trt_active(l_dec)
+  
+  for(trt in c("def", "dis")){
+    ct <- paste0(trt, "_vs_soc")
+    if(
+      # is a decision yet to be made on this comparison
+      is.na(l_dec$dec[[ct]]) && 
+      # is the specific arm still active?
+      act$d1[[trt]] 
+    ){
+      
+      evaluated[[ct]] <- TRUE
+      r <- eval_dec(
+        p_ni[[ct]], p_fut[[ct]], l_spec$dec_thresh_ni, l_spec$dec_thresh_fut)
+      
+      l_dec <- lock(l_dec, ct, r)
+    }
+  }
+  list(l_dec = l_dec, evaluated = evaluated)
 }
 
 # This trial only has a single domain with three treatment arms.
@@ -655,10 +1012,61 @@ sim20_trt_status_init <- function() {
   )
 }
 
+sim20_trt_all_closed <- function(l_dec){
+  act <- sim20_trt_active(l_dec)
+  # closed when only one trt arm left active, i.e. both def and dis have
+  # been determined to be ni/fut.
+  sum(act$d1) == 1 
+}
+
+sim20_trt_active <- function(l_dec){
+  
+  dec <- l_dec$dec
+  d1 <- c(soc = TRUE, def = TRUE, dis = TRUE)
+  
+  # here we are always dropping either def or dis. soc keeps on going until
+  # we run out of resources
+  
+  r <- dec[["def_vs_soc"]]
+  if(!is.na(r)){
+    d1["def"] <- FALSE
+  }
+  
+  r <- dec[["dis_vs_soc"]]
+  if(!is.na(r)){
+    d1["dis"] <- FALSE
+  }
+  
+  list(d1 = d1)
+}
+
+sim20_trt_status_upd <- function(
+    l_dec, 
+    l_trt_status = sim20_trt_status_init()
+){
+  act <- sim20_trt_active(l_dec)
+  w <- function(open, active){
+    w <- open * active[names(open)]
+    w / sum(w)
+  }
+  list(
+    d1 = w(l_trt_status$d1, act$d1)
+  )
+}
+
+sim20_contr_status_init <- function() {
+  ct <- c("def_vs_soc", "dis_vs_soc")
+  list(
+    dec = setNames(rep(NA_character_, length(ct)), ct),
+    # analysis at which the decision was made
+    i_anlys = setNames(rep(NA_integer_, length(ct)), ct)
+  )
+}
+
 
 # Fit and post proc ----
 
-sim20_stan_fit <- function(
+sim20_fit <- function(
     dd,
     fn_data = sim20_stan_data, 
     l_spec,
@@ -670,7 +1078,7 @@ sim20_stan_fit <- function(
   foutname <- paste0(
     format(Sys.time(), format = "%Y%m%d%H%M%S"), 
     "-sim-", l_spec$ix_sim, 
-    "-intrm-", l_spec$ix_batch)
+    "-intrm-", l_spec$batch)
   
   m <- l_mod[[l_spec$mod]]
   
@@ -693,11 +1101,24 @@ sim20_stan_fit <- function(
     
   } else {
     stop("mcmc_type not available: ", l_spec$mcmc_type, 
-         " (sim20_stan_fit_gam is not wired in)")
+         " (sim20_fit_gam is not wired in)")
   }
   
+
+  
   # probability of having each score by day
-  d_pred_l <- sim20_post_score(f_1, l_stan, l_spec)
+  d_sop <- sim20_post_sop(f_1, l_stan, l_spec)
+  d_sop_smry <- d_sop[, .(
+    mu = mean(prob),
+    sd = sd(prob),
+    q_025 = quantile(prob, 0.025, names = FALSE),
+    q_975 = quantile(prob, 0.975, names = FALSE)
+  ), keyby = .(day, trt, score)]
+  
+  
+  # duration in each state and contrast
+  l_post_dur <- sim20_post_dur(d_sop, l_spec)
+  
   
   # draws are in memory now so tidy up the csv files unless we are keeping 
   # this one
@@ -706,12 +1127,23 @@ sim20_stan_fit <- function(
   }
   
   list(
-    d_pred_l = d_pred_l,
+    d_sop = d_sop,
+    d_sop_smry = d_sop_smry,
+    
+    # duration in each state during followup day 1...
+    d_dur = l_post_dur$d_dur,
+    d_dur_smry = l_post_dur$d_dur_smry,
+    # contrasts
+    d_contr = l_post_dur$d_contr,
+    d_contr_smry = l_post_dur$d_contr_smry,
+    
     # need to save these out for post processing...
     spline_spec = list(
       knots = l_stan$knots,
       bndry_knots = l_stan$bndry_knots
-    )
+    ),
+    
+    f_1 = f_1
   )
 }
 
@@ -720,7 +1152,7 @@ sim20_stan_fit <- function(
 # posterior draws of the probability of each score on each day/regimen in the
 # prediction grid -> probability of each symptom state. Returns one row per
 # draw, grid point and state.
-sim20_post_score <- function(f_1, l_stan, l_spec){
+sim20_post_sop <- function(f_1, l_stan, l_spec){
   
   p_post <- f_1$draws(variables = c("p_score"), format = "matrix")
   n_draws <- nrow(p_post)
@@ -742,6 +1174,76 @@ sim20_post_score <- function(f_1, l_stan, l_spec){
     )
   }
   rbindlist(res)
+}
+
+
+# We are considering the difference in days with symptoms above a given 
+# score. For NI we require that def/dis do not extend higher symptoms scores 
+# for any more than (say) a day.
+# Specifically, at the moment, the protocol specifies:
+# Total number of study days with symptom NRS >= 3 during Day 1 through 
+# Day 28 after allocation is revealed. 
+sim20_post_dur <- function(
+    d_sop, l_spec
+    ){
+  
+  # duration in each state
+  cats <- as.character(l_spec$symptom_score)
+  d_dur <- d_sop[day > 0, .(dur = sum(prob)), keyby = .(trt, ix_draw, score)]
+  
+  d_dur_smry <- d_dur[, .(
+    mu = mean(dur),
+    sd = sd(dur),
+    q_025 = quantile(dur, 0.025, names = FALSE),
+    q_975 = quantile(dur, 0.975, names = FALSE)
+  ), keyby = .(trt, score)
+  ]
+  
+  # duration with the symptom scores nominated for decision making, i.e
+  # moving towards our comparisons of interest.
+  d_contrast <- d_dur[
+    score >= l_spec$symptom_dec_scores, .(dur = sum(dur)), keyby = .(trt, ix_draw)]
+  
+  # contrasts
+  d_contr <- dcast(d_contrast, ix_draw ~ trt, value.var = "dur")
+  d_contr[, def_vs_soc := def - soc]
+  d_contr[, dis_vs_soc := dis - soc]
+  
+  cn <- c("def_vs_soc", "dis_vs_soc")
+  d_contr_smry <- rbindlist(lapply(cn, function(ct){
+    # extract draws
+    x <- d_contr[[ct]]
+    
+    m_ni <- l_spec$dec_delta_ni
+    
+    # ns_vs_cs is superiority only so uses the superiority margin both ways
+    # evaluating ns under the superiority rule leads to us possibly claiming 
+    # that ns is superior. we revise the futility rule to an inferiority rule 
+    # context where we have symmetry with the superiority rule. thus 
+    # if we conclude that ns is inferior it is effectively the same as saying cs 
+    # is superior.
+    data.table(
+      contrast = ct,
+      mu = mean(x),
+      sd = sd(x),
+      q_025 = quantile(x, 0.025, names = FALSE),
+      q_975 = quantile(x, 0.975, names = FALSE),
+      # for ni we need high probability that we are not extending time at the 
+      # higher symptom scores (currently 4:11)
+      p_ni = mean(x < l_spec$dec_delta_ni),
+      # if there is a high prob that we are extending time in higher symptom
+      # scores then we call futility.
+      p_fut = mean(x > l_spec$dec_delta_ni)
+    )
+  }))
+  
+  list(
+    d_dur = d_dur,
+    d_dur_smry = d_dur_smry,
+    d_contr = d_contr,
+    # summaries
+    d_contr_smry = d_contr_smry
+  )
 }
 
 
@@ -771,7 +1273,7 @@ sim20_enrol_time <- function(
   events
 }
 
-sim20_default_cfg <- function(n_sim = 50){
+sim20_cfg_default <- function(n_sim = 50){
   
   l_spec <- list(
     
@@ -806,6 +1308,9 @@ sim20_default_cfg <- function(n_sim = 50){
     
     symptom_score = 1:11,
     
+    # 3-10 on the original scale (4-11 here)
+    symptom_dec_scores = 4:11,
+    
     obs_days =  seq(0, 27, by = 3),
     
     strat_dis_day = 7,
@@ -813,7 +1318,9 @@ sim20_default_cfg <- function(n_sim = 50){
     
     dec_delta_ni = 1,
     dec_thresh_ni = 0.98,
-    dec_thresh_fut = 0.65
+    dec_thresh_fut = 0.65,
+    
+    stop_when_resolved = TRUE
     
   )
   # maximum day of follow up from actual start of symptoms (not randomisation)
@@ -884,11 +1391,11 @@ sim20_default_cfg <- function(n_sim = 50){
 sim20_ex_1 <- function(){
   
   # matching up dgp with occ probs
-  l_spec <- sim20_default_cfg()
+  l_spec <- sim20_cfg_default()
   l_spec$mod = "m_1"
   l_spec$is <- 1
   l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
-  l_spec$ix_batch <- 1
+  l_spec$batch <- 1
   l_trt_status = sim20_trt_status_init()
   
   # data generation
@@ -901,7 +1408,7 @@ sim20_ex_1 <- function(){
   str(l_stan)
   
   # model fit
-  l_fit <- sim20_stan_fit(
+  l_fit <- sim20_fit(
     dd = l_dat$d_obs,
     fn_data = sim20_stan_data,
     l_spec, l_trt_status
@@ -931,12 +1438,17 @@ sim20_run <- function(){
     stopifnot("Config is null" = !is.null(l_spec))
     l_spec <- sim20_update_cfg(l_spec)
   } else {
-    l_spec <- sim20_default_cfg()
+    l_spec <- sim20_cfg_default()
   }
   
   message("\n\n")
   message("====================")
-  message("Config           ", f_spec)
+  if(!default_cfg){
+    message("Config           ", f_spec)
+  } else {
+    message("Config           sim20_cfg_default")
+  }
+  
   message("Desc             ", l_spec$desc)
   message("Sims             ", l_spec$n_sim)
   message("MCMC type        ", l_spec$mcmc_type)
@@ -955,6 +1467,10 @@ sim20_run <- function(){
   log_info("Starting simulation")
   
   l_trt_status = sim20_trt_status_init()
+  fn_decision = sim20_dec
+  fn_data = sim20_stan_data
+  fn_stanfit = sim20_fit
+  
   RNGkind("L'Ecuyer-CMRG"); set.seed(l_spec$seed)
   r <- pbapply::pblapply(
     X=1:l_spec$n_sim, cl = l_spec$mc_cores, FUN=function(ix) {
