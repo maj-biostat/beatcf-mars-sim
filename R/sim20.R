@@ -153,13 +153,15 @@ generated quantities {
 # don't compile the models when just sourcing the functions (e.g. in the 
 # report) with SIM20_SOURCE_ONLY=true
 if(Sys.getenv("SIM20_SOURCE_ONLY") != "true"){
-  m_1 <- cmdstanr::cmdstan_model(cmdstanr::write_stan_file(mod_1))
+  # m_1 <- cmdstanr::cmdstan_model(cmdstanr::write_stan_file(mod_1))
   # m_2 <- cmdstanr::cmdstan_model(cmdstanr::write_stan_file(mod_2))
   
-  # m_1 <- cmdstanr::cmdstan_model("stan/sim20-v01.stan")
+  m_1 <- cmdstanr::cmdstan_model("stan/sim20-v01.stan")
+  m_2 <- cmdstanr::cmdstan_model("stan/sim20-v02.stan")
   
   l_mod <- list()
   l_mod[["m_1"]] <- m_1
+  l_mod[["m_2"]] <- m_2
 } else {
   l_mod <- list()
 }
@@ -337,6 +339,9 @@ sim20_batch <- function(
     
     # abx use and the time/trt components of the lp do not depend on the 
     # state so are worked out for the patient up front
+    # rand_day = pt_rand_day[i]
+    # trt = trt_assig[i]
+    # day_seq = day_vec[rows]
     sch <- sim20_batch_abx(
       rand_day = pt_rand_day[i], 
       trt = trt_assig[i], 
@@ -465,18 +470,23 @@ sim20_batch_abx <- function(
   abx_completed  <- 0
   deferred_days  <- 0
   
+  # for each day in exacerbation
+  j <- 1
   for (j in seq_len(n)) {
     
     day_of_sympt <- day_seq[j]
     tt <- day_of_sympt - 1
-    # how many days are we from rand?
+    # how many days are we from rand (zero if not reached rand yet)
     tt_day_from_rand <- max(day_of_sympt - rand_day, 0)
     
     b_trt_dis_term <- 0
     b_trt_def_term <- 0
     beta_time_post_trt <- 0
     
+    # soc get abx as usual from the day they are randomised
     if (trt == "soc") {
+      # after a few days of symptoms pt will enter will get put on abx and stay
+      # on abx until the course is completed.
       abx_today[j] <- as.integer(
         # abx has been started
         tt_day_from_rand > 0 & 
@@ -484,6 +494,7 @@ sim20_batch_abx <- function(
           !abx_completed)
       
       # post treatment time trend can quadratic
+      # if the pt received abx today the progressively get better.
       beta_time_post_trt <- as.integer(abx_today[j] | abx_completed) * (
         l_mod_par$b_time_post_trt[1] * tt_day_from_rand +
           l_mod_par$b_time_post_trt[2] * tt_day_from_rand^2
@@ -551,8 +562,11 @@ sim20_batch_abx <- function(
       abx_completed  <- as.integer(total_abx_days >= l_spec$strat_dis_day)
     }
     
+    # before treatment with abx they will tend to get worse
     pre[j]  <- l_mod_par$b_time_pre_trt * tt
+    # once abx starts they will start to get better
     post[j] <- beta_time_post_trt
+    # although this progression may be modified by the reduced abx schedule
     dis[j]  <- b_trt_dis_term
     def[j]  <- b_trt_def_term
   }
@@ -642,6 +656,8 @@ sim20_stan_data <- function(
     M = l_spec$mcmc_re_draws
   )
   
+  ld <- sim20_stan_agg(ld, Q = l_spec$mcmc_re_nodes)
+  
   l_mod <- list(
     ld = ld,
     # need to save these out for post processing...
@@ -653,8 +669,55 @@ sim20_stan_data <- function(
 }
 
 
-# Decisions ------
+# Gauss-Hermite nodes (z) and weights (w, sum to 1) for a standard normal
+# (Golub-Welsch). Used to integrate the patient random intercept out of the 
+# likelihood.
+sim20_gh <- function(Q){
+  J <- matrix(0, Q, Q)
+  for(i in seq_len(Q - 1)) J[i, i + 1] <- J[i + 1, i] <- sqrt(i)
+  e <- eigen(J, symmetric = TRUE)
+  o <- order(e$values)
+  list(z = e$values[o], w = e$vectors[1, o]^2)
+}
 
+# Aggregate the long data in `ld` (from sim20_stan_data) for the marginalised 
+# model in which the random effect is integrated out using GH quadrature
+#  - rows with an identical design row (same arm and day) are one "cell"
+#  - A[i, (k - 1) * C + c] = number of obs for patient i in cell c at level k
+sim20_stan_agg <- function(ld, Q = 7L){
+  
+  X <- unclass(ld$X)
+  # for each row in the design matrix, create a key to identify its components.
+  key <- apply(round(X, 10), 1, paste, collapse = "_")
+  # there are only a very small number of unique rows in the design matrix..
+  u_key <- unique(key)
+  C <- length(u_key)
+  # key index 
+  ix_cell <- match(key, u_key)
+  # just pick out the unique rows for our new design matrix
+  X_cell <- X[match(u_key, key), , drop = FALSE]
+  
+  d_a <- data.table::data.table(
+    i = ld$ix_id, s = (ld$y - 1L) * C + ix_cell)[, .N, by = .(i, s)]
+  # number of pts by number of unique X rows times 11 score categories
+  # all zeros
+  A <- matrix(0, ld$N_id, C * ld$K)
+  # indexing into the pt x design row cells in A and enter how many 
+  # times that row occurred (at the moment every pt has one
+  # pbs per day)
+  A[cbind(d_a$i, d_a$s)] <- d_a$N
+  
+  gh <- sim20_gh(Q)
+  list(
+    K = ld$K, N_id = ld$N_id, P = ld$P, 
+    C = C, X_cell = X_cell, A = A,
+    N_grid = ld$N_grid, X_grid = ld$X_grid,
+    Q = as.integer(Q), z = gh$z, w = gh$w
+  )
+}
+
+
+# Decisions ------
 
 sim20_dec <- function(
     dd, 
@@ -1109,6 +1172,7 @@ sim20_trans_matrix <- function(
   p   
 }
 
+
 # Expected days per state over the post allocation window sim20_dur_days(), 
 # averaged over the rand_day scenarios. Averages equally over rand_days 
 # (matches sample(l_spec$rand_days,...) being an unweighted draw). Sums over the 
@@ -1167,7 +1231,8 @@ sim20_expected_dur <- function(
 #               negative).
 sim20_calibrate_trt <- function(
     l_spec, 
-    target_delta = l_spec$dec_delta_ni,
+    target_delta_def = 1.2, # l_spec$dec_delta_ni,
+    target_delta_dis = 0,
     interval = c(-2, 2),
     tol = 1e-8
 ) {
@@ -1181,12 +1246,12 @@ sim20_calibrate_trt <- function(
   f_def <- function(b_trt) {
     dur <- sim20_expected_dur(
       "def", l_spec, b_trt_def = b_trt, b_trt_dis = 0)
-    sim20_dur_dec(dur, l_spec) - d_soc - target_delta
+    sim20_dur_dec(dur, l_spec) - d_soc - target_delta_def
   }
   f_dis <- function(b_trt) {
     dur <- sim20_expected_dur(
       "dis", l_spec, b_trt_def = 0, b_trt_dis = b_trt)
-    sim20_dur_dec(dur, l_spec) - d_soc - target_delta
+    sim20_dur_dec(dur, l_spec) - d_soc - target_delta_dis
   }
   
   root <- function(f, nm){
@@ -1314,6 +1379,8 @@ sim20_cfg_derived <- function(l_spec){
   l_spec$m_1_par$alpha <- qlogis(
     cumsum(l_spec$m_1_par$p_init))[-length(l_spec$m_1_par$p_init)]
   
+  l_spec[["m_2_par"]] <- copy(l_spec$m_1_par)
+  
   if(unname(Sys.info()[1]) == "Darwin"){
     log_info("On mac, reset cores to 5")
     l_spec$mc_cores <- 5
@@ -1347,8 +1414,10 @@ sim20_cfg_default <- function(n_sim = 50){
     # "hmc" or "laplace" (laplace is really inaccurate but quick for just testing func)
     mcmc_type = "hmc", 
     mcmc_re_draws = 200, 
+    # for Gauss-Hermite nodes
+    mcmc_re_nodes = 7,
     
-    mod = "m_1",
+    mod = "m_2",
     
     # example trials
     n_ex = 4,
@@ -1418,6 +1487,8 @@ sim20_cfg_default <- function(n_sim = 50){
     df_time = 4
   )
   
+  
+  
   K <- length(l_spec$symptom_score); par <- l_spec$m_1_par
   stopifnot(
     length(par$p_init) == K,
@@ -1429,34 +1500,55 @@ sim20_cfg_default <- function(n_sim = 50){
   
   l_spec <- sim20_cfg_derived(l_spec)
   
+  
+  
+  
   l_spec
 }
 
-# Examples --------
+sim20_plot_sop_exac <- function(
+    d_batch
+){
+  
+  d_fig_1 <- copy(d_batch)
+  grp <- sim20_score_grp()
+  d_fig_1 <- rbindlist(lapply(names(grp), function(g){
+    d_g <- d_fig_1[score %in% as.character(grp[[g]]), ]
+    d_g[, symptoms := g]
+    d_g
+  }))
 
-# demo of main function calls
-sim20_ex_1 <- function(){
+  d_fig_1 <- d_fig_1[, .N, keyby = .(day, symptoms, trt)]
+  d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
+  d_grid <- CJ(
+    day = l_spec$symptom_days,
+    trt = c("soc", "def", "dis"),
+    symptoms = names(grp))
+  d_fig_1 <- base::merge(d_grid, d_fig_1, by = c("day", "symptoms", "trt"), all.x = T)
+  d_fig_1[is.na(N), N := 0]
+  d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
+  d_fig_1[, p_obs := N/N_tot]
+  d_fig_1[, symptoms := factor(symptoms, levels = names(grp))]
+  d_fig_1[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+  d_fig_1 <- d_fig_1[, .(day, trt, symptoms, p_obs)]
   
-  # matching up dgp with occ probs
-  l_spec <- sim20_cfg_default()
-  l_spec$mod = "m_1"
-  l_spec$mcmc_type = "hmc"
-  l_spec$n_batch[1] <- 1000
-  l_spec$is <- 1
-  l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
-  l_spec$batch <- 1
   
-  l_trt_status = sim20_trt_status_init()
-  fn_decision = sim20_dec
-  fn_data = sim20_stan_data
-  fn_stanfit = sim20_fit
+  # compare observed proportions vs grouped sop
+  p_1 <- ggplot(d_fig_1, aes(x = day, y = p_obs, group = trt, col = trt)) +
+    geom_line() +
+    scale_color_discrete("") +
+    facet_wrap(~symptoms, ncol  = 1) +
+    theme(legend.position = "bottom")
   
-  # data generation
-  l_dat <- sim20_batch(l_spec, l_trt_status)
-  l_dat$d_btch
-  l_dat$d_obs
+  print(p_1)
+}
+
+# post randomisation plots
+sim20_plot_sop_vs_obs_sympt <- function(
+    d_obs, d_sop_symp_smry
+    ){
   
-  d_fig_1 <- copy(l_dat$d_obs)
+  d_fig_1 <- copy(d_obs)
   grp <- sim20_score_grp()
   d_fig_1 <- rbindlist(lapply(names(grp), function(g){
     d_g <- d_fig_1[score %in% as.character(grp[[g]]), ]
@@ -1477,7 +1569,81 @@ sim20_ex_1 <- function(){
   d_fig_1[, symptoms := factor(symptoms, levels = names(grp))]
   d_fig_1[, trt := factor(trt, levels = c("soc", "def", "dis"))]
   d_fig_1 <- d_fig_1[, .(day, trt, symptoms, p_obs)]
+  
+  d_fig_2 <- copy(d_sop_symp_smry[, .(day, trt, symptoms, mu)])
+  d_fig_2[, symptoms := factor(symptoms, levels = names(grp))]
+  d_fig_2[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+  
+  d_fig <- base::merge(
+    d_fig_2, d_fig_1, by = c("day", "trt", "symptoms"), all.x = T
+  )
+  
+  # compare observed proportions vs grouped sop
+  p_1 <- ggplot(d_fig, aes(x = day, y = mu, group = trt, col = trt)) +
+    geom_line() +
+    geom_point(
+      aes(y = p_obs)
+    ) +
+    scale_color_discrete("") +
+    facet_wrap(~symptoms, ncol  = 1) +
+    theme(legend.position = "bottom")
+  
+  print(p_1)
+}
 
+# Examples --------
+
+# exacerbation progression over entire period they are sick
+sim20_ex_1 <- function(){
+  
+  # matching up dgp with occ probs
+  l_spec <- sim20_cfg_default()
+  l_spec$mod = "m_2"
+  l_spec$mcmc_type = "hmc"
+  l_spec$n_batch[1] <- 5000
+  l_spec$is <- 1
+  l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
+  l_spec$batch <- 1
+  l_spec$m_1_par$b_trt_def
+  l_spec$m_1_par$b_trt_dis
+  
+  l_trt_status = sim20_trt_status_init()
+  fn_decision = sim20_dec
+  fn_data = sim20_stan_data
+  fn_stanfit = sim20_fit
+  
+  # data generation
+  l_dat <- sim20_batch(l_spec, l_trt_status)
+  
+  sim20_plot_sop_exac(l_dat$d_btch)
+  
+  
+}
+
+# demo of main function calls
+sim20_ex_2 <- function(){
+  
+  # matching up dgp with occ probs
+  l_spec <- sim20_cfg_default()
+  l_spec$mod = "m_2"
+  l_spec$mcmc_type = "hmc"
+  l_spec$n_batch[1] <- 1000
+  l_spec$is <- 1
+  l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
+  l_spec$batch <- 1
+  l_spec$m_1_par$b_trt_def
+  l_spec$m_1_par$b_trt_dis
+  
+  l_trt_status = sim20_trt_status_init()
+  fn_decision = sim20_dec
+  fn_data = sim20_stan_data
+  fn_stanfit = sim20_fit
+  
+  # data generation
+  l_dat <- sim20_batch(l_spec, l_trt_status)
+  l_dat$d_btch
+  l_dat$d_obs
+  
   # model data
   l_stan <- sim20_stan_data(dd = copy(l_dat$d_obs), l_spec, l_trt_status)
   str(l_stan)
@@ -1490,28 +1656,50 @@ sim20_ex_1 <- function(){
     l_spec, l_trt_status
     )
   
-  d_fig_2 <- copy(l_fit$d_sop_symp_smry[, .(day, trt, symptoms, mu)])
-  d_fig_2[, symptoms := factor(symptoms, levels = names(grp))]
-  d_fig_2[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+  sim20_plot_sop_vs_obs_sympt(l_dat$d_obs, l_fit$d_sop_symp_smry)
   
-  d_fig <- base::merge(
-    d_fig_2, d_fig_1, by = c("day", "trt", "symptoms"), all.x = T
+  
+}
+
+
+sim20_ex_3 <- function(){
+  
+  # matching up dgp with occ probs
+  # load sim specification
+  f_spec <- here::here("./etc/sim20/cfg-sim20-v01.yml")
+  l_spec <- config::get(file = f_spec)
+  stopifnot("Config is null" = !is.null(l_spec))
+  l_spec <- sim20_cfg_upd(l_spec)
+  
+  l_spec$mod = "m_2"
+  l_spec$mcmc_type = "hmc"
+  l_spec$n_batch[1] <- 1000
+  l_spec$is <- 1
+  l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
+  l_spec$batch <- 1
+  
+  l_trt_status = sim20_trt_status_init()
+  fn_decision = sim20_dec
+  fn_data = sim20_stan_data
+  fn_stanfit = sim20_fit
+  
+  # data generation
+  l_dat <- sim20_batch(l_spec, l_trt_status)
+  l_dat$d_btch
+  l_dat$d_obs
+  
+  # model fit
+  dd = copy(l_dat$d_obs)
+  l_fit <- sim20_fit(
+    dd = copy(l_dat$d_obs),
+    fn_data = sim20_stan_data,
+    l_spec, l_trt_status
   )
   
-  # compare observed proportions vs grouped sop
-  ggplot(d_fig, aes(x = day, y = mu, group = trt, col = trt)) +
-    geom_line() +
-    geom_point(
-      aes(y = p_obs)
-    ) +
-    scale_color_discrete("") +
-    facet_wrap(~symptoms, ncol  = 1) +
-    theme(legend.position = "bottom")
-  # 
+  # plots
+  sim20_plot_sop_vs_obs_sympt(l_dat$d_obs, l_fit$d_sop_symp_smry)
   
-  
-  # decision
-  
+
 }
 
 
