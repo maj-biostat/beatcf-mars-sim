@@ -153,10 +153,10 @@ generated quantities {
 # don't compile the models when just sourcing the functions (e.g. in the 
 # report) with SIM20_SOURCE_ONLY=true
 if(Sys.getenv("SIM20_SOURCE_ONLY") != "true"){
-  # m_1 <- cmdstanr::cmdstan_model(cmdstanr::write_stan_file(mod_1))
+  m_1 <- cmdstanr::cmdstan_model(cmdstanr::write_stan_file(mod_1))
   # m_2 <- cmdstanr::cmdstan_model(cmdstanr::write_stan_file(mod_2))
   
-  m_1 <- cmdstanr::cmdstan_model("stan/sim20-v01.stan")
+  # m_1 <- cmdstanr::cmdstan_model("stan/sim20-v01.stan")
   
   l_mod <- list()
   l_mod[["m_1"]] <- m_1
@@ -1345,7 +1345,7 @@ sim20_cfg_default <- function(n_sim = 50){
     mcmc_iter = 1000,
     mcmc_chain = 1,
     # "hmc" or "laplace" (laplace is really inaccurate but quick for just testing func)
-    mcmc_type = "laplace", 
+    mcmc_type = "hmc", 
     mcmc_re_draws = 200, 
     
     mod = "m_1",
