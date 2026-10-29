@@ -1,7 +1,8 @@
-# up to model fit, just got 
+# seem to have the trial functionality running. need to validate it is 
+# working correctly especially the decision func
+#
 # sim20_ex_1 working laplace takes about 15 secs to fit.
-# perhaps try to implement the gam as per sim19 but then 
-# next is to work through the decisions analogous to the way it is done in chilli
+# 
 
 
 
@@ -691,10 +692,21 @@ sim20_batch <- function(
 #   def:  deterioration while abx is deferred (def arm)
 # offset is pre + post + dis + def
 sim20_batch_abx <- function(
-    rand_day, trt, l_spec, day_seq
+    rand_day, trt, l_spec, day_seq,
+    # these simply allow us to override l_spec mainly in order to provide
+    # functionality to target desired treatment effects for simulation cfg
+    b_trt_def = NULL, b_trt_dis = NULL
 ) {
   
   l_mod_par <- l_spec[[paste0(l_spec$mod, "_par")]]
+  
+  
+  if(is.null(b_trt_dis)){
+    b_trt_def <- l_mod_par$b_trt_def
+  }
+  if(is.null(b_trt_dis)){
+    b_trt_dis <- l_mod_par$b_trt_dis
+  }
   
   n <- length(day_seq)
   abx_today <- numeric(n)
@@ -754,7 +766,7 @@ sim20_batch_abx <- function(
         max(tt_day_from_rand - deferred_days, 0)
       # we assume some deleterious impact of not starting treatment soon enough
       # and the effect impacts the early stages of recovery
-      b_trt_def_term <- l_mod_par$b_trt_def * deferred_days
+      b_trt_def_term <- b_trt_def * deferred_days
       
       # post treatment time trend can quadratic
       # for deferred it contributes only from when when abx was started
@@ -782,7 +794,7 @@ sim20_batch_abx <- function(
       # e.g. 9 days after rand with discontinue at 7 days = 2 days since discontinued
       days_after_discon <- max(tt_day_from_rand - l_spec$strat_dis_day, 0)
       # once pt stops assume deterioration in their sym relative to soc
-      b_trt_dis_term <- l_mod_par$b_trt_dis * days_after_discon
+      b_trt_dis_term <- b_trt_dis * days_after_discon
       
       beta_time_post_trt <- as.integer(abx_today[j] | abx_completed) * (
         l_mod_par$b_time_post_trt[1] * tt_day_from_rand +
@@ -957,6 +969,9 @@ sim20_dec <- function(
 sim20_dec_upd <- function(
     d_contr_smry, l_dec, l_spec
 ){
+  
+  # NI if Pr(dur_trt[4:11] - dur_soc[4:11] < 1) > decision_thresh
+  # Fut if Pr(dur_trt[4:11] - dur_soc[4:11] > 1) > decision_thresh
   
   p_ni <- setNames(d_contr_smry$p_ni, d_contr_smry$contrast)
   p_fut <- setNames(d_contr_smry$p_fut, d_contr_smry$contrast)
@@ -1180,9 +1195,11 @@ sim20_post_sop <- function(f_1, l_stan, l_spec){
 # We are considering the difference in days with symptoms above a given 
 # score. For NI we require that def/dis do not extend higher symptoms scores 
 # for any more than (say) a day.
-# Specifically, at the moment, the protocol specifies:
+# Currntly, the protocol specifies:
 # Total number of study days with symptom NRS >= 3 during Day 1 through 
 # Day 28 after allocation is revealed. 
+# NI if Pr(dur_trt[4:11] - dur_soc[4:11] < 1) > decision_thresh
+# Fut if Pr(dur_trt[4:11] - dur_soc[4:11] > 1) > decision_thresh
 sim20_post_dur <- function(
     d_sop, l_spec
     ){
@@ -1248,6 +1265,146 @@ sim20_post_dur <- function(
 
 
 # Util --------
+
+# Day-by-day transition-matrix starting from p_init at the onset of symptoms
+sim20_trans_matrix <- function(
+    rand_day, trt, l_spec, 
+    b_trt_def,
+    b_trt_dis
+) {
+  
+  l_mod_par <- l_spec[[paste0(l_spec$mod, "_par")]]
+  K <- length(l_mod_par$p_init)
+  day_seq <- 2:l_spec$max_symptom_days
+  offsets <- sim20_batch_abx(
+    rand_day, trt, l_spec, day_seq, 
+    b_trt_def, b_trt_dis
+  )$offset
+  
+  p <- matrix(0, nrow = l_spec$max_symptom_days, ncol = K)
+  p[1, ] <- l_mod_par$p_init
+  
+  alpha <- l_mod_par$alpha
+  b_prev <- l_mod_par$b_prev
+  b_prev_x_time <- l_mod_par$b_prev_x_time
+  
+  for (j in seq_along(day_seq)) {
+    day_of_sympt <- day_seq[j]
+    tt <- day_of_sympt - 1
+    # length-K, one lp per prev state
+    lp <- b_prev + b_prev_x_time * tt + offsets[j]   
+    # probs: K x (K-1)
+    cum_p <- sapply(seq_len(K - 1), function(k) plogis(alpha[k] - lp))  
+    trans <- matrix(0, K, K)
+    trans[, 1] <- cum_p[, 1]
+    for (k in 2:(K - 1)) {
+      trans[, k] <- cum_p[, k] - cum_p[, k - 1]
+    }
+    trans[, K] <- 1 - cum_p[, K - 1]
+    p[day_of_sympt, ] <- as.vector(p[day_of_sympt - 1, ] %*% trans)
+  }
+  # max_symptom_days x K: row r = P(state) at day_of_sympt = r
+  p   
+}
+
+# Expected days per category, avg over the rand_day scenarios 
+# Averages equally over rand_days (matches sample(l_spec$rand_days,...)
+# being an unweighted draw). Sums over the FULL daily grid (day 0-27),
+# not just the sparsely observed obs_days - true expected duration is a
+# property of the underlying daily process, matching the
+# fitted-model comparison sums over every day 0-27, not the 10 observed
+# days per patient.
+sim20_expected_dur <- function(
+    trt, l_spec, 
+    b_trt_dis, b_trt_def
+) {
+  # days post symptoms on which rand can occur
+  rand_days <- l_spec$rand_days
+  # rand_day <- 4
+  durs <- sapply(rand_days, function(rand_day) {
+    # compute transition matrix assume current randomisation day
+    p <- sim20_trans_matrix(rand_day, trt, l_spec, b_trt_dis, b_trt_def)
+    # 28 x K, day 0..27
+    obs_window <- p[rand_day:(rand_day + 28), , drop = FALSE]   
+    
+    # duration in each category assuming rand on this day
+    colSums(obs_window)
+  })
+  # average across rand_day scenarios -> length-4 named vector
+  rowMeans(durs)   
+}
+
+
+# Calibrate the treatment effects for a scenario config. 
+#
+# For type one evaluation we want a treatment effect that would induce a 
+# diff in expected sojourn times in the target state equal to the NI margin. 
+# If any other simulation parameter changes, the treatment effect on the 
+# log odds scale will need to be revised in order to continue to induce the 
+# same NI margin in terms of diff in times.
+#
+# b_trt_dis only ever appears in the dis arm offset, and b_trt_def only in the
+# def arm offset. That is, the two calibrations are decoupled and can be
+# solved as two independent root-finds.
+#
+# l_spec:       the config (default is the file given as the second command 
+#               line argument in the etc folder)
+# target_delta: target difference in expected time in the target state 
+#               (treatment minus soc). Default is the NI margin, 
+#               -dec_delta_ni.
+# target_state: state the difference is measured in
+# interval:     root range for the coefficients. Needs to span zero, the 
+#               solution for def at the NI margin is negative.
+#
+# e.g. Rscript sim-19.R sim_19_calibrate_trt cfg-sim-19-v01.yml
+sim20_calibrate_trt <- function(
+    l_spec, 
+    target_delta = 1,
+    # root range
+    interval = c(-1, 1)
+) {
+  
+  # never apply to soc
+  trt <- "soc" 
+  b_trt_def <- 0
+  b_trt_dis <- 0
+  interval <- c(-2, 2)
+  # average duration in each state over post rand follow up period
+  dur_soc <- sim20_expected_dur("soc", l_spec, b_trt_def  = 0, b_trt_dis = 0)   
+  
+  f_def <- function(b_trt) {
+    dur <- sim20_expected_dur(trt = "def", l_spec, b_trt_def = b_trt, b_trt_dis = 0)
+    # rtn zero when hit target
+    sum(dur[l_spec$symptom_dec_scores]) - sum(dur_soc[l_spec$symptom_dec_scores]) - target_delta
+  }
+  f_dis <- function(b_trt) {
+    dur <- sim20_expected_dur(trt = "dis", l_spec, b_trt_def = 0, b_trt_dis = b_trt)
+    # rtn zero when hit target
+    sum(dur[l_spec$symptom_dec_scores]) - sum(dur_soc[l_spec$symptom_dec_scores]) - target_delta
+  }
+  
+  b_trt_def_star <- uniroot(f_def, interval = interval)$root
+  b_trt_dis_star <- uniroot(f_dis, interval = interval)$root
+  
+  
+  l_cal <- list(
+    b_trt_dis = b_trt_dis_star,
+    b_trt_def = b_trt_def_star,
+    dur_soc   = dur_soc,
+    dur_dis   = sim_19_expected_dur("dis", l_spec, 0, b_trt_dis_star),
+    dur_def   = sim_19_expected_dur("def", l_spec, b_trt_def_star, 0)
+  )
+  
+  # lines to paste into the yml
+  cat("\nTarget difference in expected days in ", target_state, ": ", target_delta, "\n", sep = "")
+  cat("\nFor the yml:\n")
+  cat("  b_trt_dis: ", sprintf("%.4f", b_trt_dis_star), "\n", sep = "")
+  cat("  b_trt_def: ", sprintf("%.4f", b_trt_def_star), "\n", sep = "")
+  cat("\n")
+  print(rbind(soc = l_cal$dur_soc, dis = l_cal$dur_dis, def = l_cal$dur_def))
+  
+  invisible(l_cal)
+}
 
 sim20_enrol_time <- function(
     N,
