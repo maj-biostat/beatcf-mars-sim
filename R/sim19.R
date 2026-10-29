@@ -434,7 +434,7 @@ run_sim19 <- function(){
   log_info("Start simulation")
   
   r <- pbapply::pblapply(
-    X=1:1, cl = l_spec$mc_cores, FUN=function(ix) {
+    X=1:l_spec$nsim, cl = l_spec$mc_cores, FUN=function(ix) {
       log_info("Simulation ", ix);
       
       if(ix %in% l_spec$ex_trial_ix){
@@ -499,7 +499,7 @@ run_sim19 <- function(){
   toks <- unlist(tstrsplit(args[2], "[-.]"))
   log_info("Tokens ", paste(toks, collapse = ", "))
   
-  fname <- paste0("data/sim19/sim19-", toks[5],  "-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".qs")
+  fname <- paste0("data/sim19/sim19-", toks[5],  "-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".qs2")
   
   message("fname is ", fname)
   qs2::qs_save(l, file = fname)

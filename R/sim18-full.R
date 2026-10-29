@@ -90,6 +90,7 @@ generated quantities{
   b_trt_time[2] = b[ix_trt_time_2] / sd_days;
   b_trt_time[3] = b[ix_trt_time_3] / sd_days;
   
+  
 }
 "
 
@@ -410,13 +411,15 @@ update_sim18_cfg <- function(l_spec){
   l_spec
 }
 
+# use to approximate treatment effects that will lead to desired differences
+# across arms in terms of soujourn time
 sim18_calibrate_trt <- function(l_spec){
   
   source("R/libs.R")
   source("R/init.R")
   source("R/util.R")
   
-  f_cfgsc <- file.path("./etc/sim18/cfg-sim18-v01.yml")
+  f_cfgsc <- file.path("./etc/sim18/cfg-sim18-v02.yml")
   l_spec <- config::get(file = f_cfgsc)
   
   l_spec <- update_sim18_cfg(l_spec)
@@ -429,10 +432,12 @@ sim18_calibrate_trt <- function(l_spec){
   l_spec$b_trt
   days <- 1:max(l_spec$visit_days)
   d_sop <- sim18_sop(days, l_spec)
+  # just a summary of sops
   dcast(d_sop[day > 0], day ~ trt, value.var = "none" )[day %in% c(1, 4, 7, 14, 21, 28)]
   
-  
-  l_spec$dec_delta_ni <- 1
+  # set this above 1 if you want to target effects that are materially
+  # worse than the NI of 1
+  l_spec$dec_delta_ni <- 1.0
   explr_interval <- c(-5, 5)
   message("Traget NI margin  : ", l_spec$dec_delta_ni)
   
@@ -466,7 +471,7 @@ sim18_ex_mod <- function(){
   source("R/util.R")
   
   # CFG
-  f_cfgsc <- file.path("./etc/sim18/cfg-sim18-v01.yml")
+  f_cfgsc <- file.path("./etc/sim18/cfg-sim18-v02.yml")
   l_spec <- config::get(file = f_cfgsc)
   l_spec <- update_sim18_cfg(l_spec)
   l_spec$N_pt <- c(4000, 100, 100)
@@ -506,49 +511,49 @@ sim18_ex_mod <- function(){
   # 
   # par                   tru        mu        lo        hi  cover 
   # ---------------  --------  --------  --------  --------  ------
-  #   a[1]              -0.5000   -0.4373   -0.5358   -0.3394  TRUE  
-  # a[2]               1.2000    1.2330    1.1314    1.3316  TRUE  
-  # b_trt[2]          -0.0368   -0.0145   -0.0921    0.0584  TRUE  
-  # b_trt[3]           0.0000    0.0324   -0.0441    0.1067  TRUE  
-  # b_prev[2]          2.2000    2.1777    2.0873    2.2623  TRUE  
-  # b_prev[3]          1.0000    1.0020    0.9110    1.0890  TRUE  
-  # b_time_1          -0.2300   -0.2148   -0.2309   -0.1979  TRUE  
-  # b_time_2           0.0030    0.0025    0.0020    0.0030  TRUE  
-  # b_prev_time[2]     0.0500    0.0559    0.0470    0.0657  TRUE  
-  # b_prev_time[3]     0.0000   -0.0011   -0.0154    0.0126  TRUE  
-  # b_trt_time[2]      0.0200    0.0160    0.0067    0.0267  TRUE  
-  # b_trt_time[3]      0.0000   -0.0047   -0.0142    0.0054  TRUE  
-  
-  
+  # a[1]              -0.5000   -0.5028   -0.5905   -0.4155  TRUE  
+  # a[2]               1.2000    1.1849    1.0985    1.2765  TRUE  
+  # b_trt[2]          -0.0005   -0.0715   -0.1410    0.0050  TRUE  
+  # b_trt[3]           0.0000   -0.0233   -0.0918    0.0531  TRUE  
+  # b_prev[2]          2.2000    2.1812    2.0978    2.2680  TRUE  
+  # b_prev[3]          1.0000    1.0032    0.9179    1.0941  TRUE  
+  # b_time_1          -0.2300   -0.2320   -0.2441   -0.2192  TRUE  
+  # b_time_2           0.0030    0.0029    0.0024    0.0033  TRUE  
+  # b_prev_time[2]     0.0500    0.0546    0.0462    0.0627  TRUE  
+  # b_prev_time[3]     0.0000    0.0065   -0.0043    0.0165  TRUE  
+  # b_trt_time[2]      0.0200    0.0271    0.0182    0.0351  TRUE  
+  # b_trt_time[3]      0.0000    0.0044   -0.0044    0.0130  TRUE  
   
   d_l_spec <- sim18_cfg_to_dtb(l_spec)
   kableExtra::kbl(d_l_spec[], format = "simple")
   
-  # item             val                                                  
-  # ---------------  -----------------------------------------------------
-  #   p_init           0, 0.4, 0.6                                          
-  # nsim             500                                                  
-  # mcmc_type        laplace                                              
-  # N_pt             4000, 100, 100                                       
-  # pt_per_day       1.2                                                  
-  # ramp_up_days     60                                                   
-  # followup         720                                                  
-  # followup_dec     28                                                   
-  # visit_days       0, 1, 2, 3, 4, 5, 6, 7, 14, 21, 28                   
-  # alpha            -0.5, 1.2                                            
-  # b_trt            0, -0.03682139, 0                                    
-  # b_prev           0, 2.2, 1                                            
-  # b_time_1         -0.23                                                
-  # b_time_2         0.003                                                
-  # b_trt_time       0, 0.02, 0                                           
-  # b_prev_time      0, 0.05, 0                                           
-  # dec_delta_ni     1                                                    
-  # dec_thresh_ni    0.985                                                
-  # dec_thresh_fut   0.8                                                  
-  # dur_tru          19.7915123657467, 18.7914187697217, 19.7915123657467 
-  # delta_dur_tru    -1.00009359602499, 0     
+  # item             val                                                      
+  # ---------------  ---------------------------------------------------------
+  # p_init           0, 0.4, 0.6                                              
+  # nsim             1000                                                     
+  # mcmc_type        laplace                                                  
+  # N_pt             4000, 100, 100                                           
+  # pt_per_day       1.2                                                      
+  # ramp_up_days     60                                                       
+  # followup         720                                                      
+  # followup_dec     28                                                       
+  # visit_days       0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 21, 28 
+  # alpha            -0.5, 1.2                                                
+  # b_trt            0, -0.00045122, 0                                        
+  # b_prev           0, 2.2, 1                                                
+  # b_time_1         -0.23                                                    
+  # b_time_2         0.003                                                    
+  # b_trt_time       0, 0.02, 0                                               
+  # b_prev_time      0, 0.05, 0                                               
+  # dec_delta_ni     1                                                        
+  # dec_thresh_ni    0.98                                                     
+  # dec_thresh_fut   0.65                                                     
+  # dur_tru          19.7915123657467, 18.5914440357975, 19.7915123657467     
+  # delta_dur_tru    -1.20006832994918, 0    
   
 }
+
+
 
 
 sim18_cfg_to_dtb <- function(l_spec){
@@ -585,11 +590,9 @@ sim18_cfg_to_dtb <- function(l_spec){
   d_l_spec[item == "delta_dur_tru", val := paste0(l_spec$delta_dur_tru, collapse = ", ")]
   d_l_spec[]
   
-  
-  
-  
-  
+
 }
+
 
 #' Inhomogeneous Poisson process
 #' 
@@ -963,6 +966,7 @@ run_trial <- function(
   
   return(l_ret)
 }
+
 
 
 
