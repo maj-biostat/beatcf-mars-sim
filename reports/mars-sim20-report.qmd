@@ -1,7 +1,7 @@
 ---
 title: "BEAT CF MARS: Simulated Trial Behaviour (sim20)"
 sidebar: false
-date: today
+date: now
 date-format: "YYYY-MM-DD HH:mm"
 comments:
   hypothesis: false
