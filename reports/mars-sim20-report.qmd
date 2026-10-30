@@ -2,6 +2,7 @@
 title: "BEAT CF MARS: Simulated Trial Behaviour (sim20)"
 sidebar: false
 date: today
+date-format: "YYYY-MM-DD HH:mm"
 comments:
   hypothesis: false
 format:
@@ -128,7 +129,11 @@ Patients are randomised onced they reach day `r paste(range(l_spec1$rand_days), 
 Up until the time of randomisation the patients under each treatment arm are identical.
 
 Under the trial design, we do not collect data on patient state prior to randomisation.
-What we observe are the scores from randomisation onwards, on days `r paste(l_spec1$obs_days, collapse = ", ")` after allocation, but configurable to any combination.
+What we observe are the scores from randomisation, currently including days:
+
+`r paste(l_spec1$obs_days, collapse = ", ")` 
+
+where zero is baseline.
 
 Three parameters (all on the log-odds scale) define the true effects in a scenario:
 
@@ -191,15 +196,25 @@ table_design <- function(l_spec) {
 
 table_decision_rules <- function(l_spec) {
   m <- function(x) sprintf("%+.2f", x)
+  # scales::percent dumbest call ever requires 0.1 to indicate one dp, 0.01 to indicate 2
+  # etc. but gt seems to override.
   data.table(
     Rule = c("Non-inferior", "Futile"),
     `Decision made when` = c(
-      sprintf("Pr(difference < %s days) > %s", 
-              m(l_spec$dec_delta_ni), percent(l_spec$dec_thresh_ni, accuracy = 1)),
-      sprintf("Pr(difference > %s days) > %s", 
-              m(l_spec$dec_delta_ni), percent(l_spec$dec_thresh_fut, accuracy = 1))
+      sprintf("Pr(difference < %s days) > %s",
+              m(l_spec$dec_delta_ni), scales::percent(l_spec$dec_thresh_ni, accuracy = 0.01)),
+      sprintf("Pr(difference > %s days) > %s",
+              m(l_spec$dec_delta_ni), scales::percent(l_spec$dec_thresh_fut, accuracy = 0.01))
     )
   )
+  
+  # data.table(
+  #   Rule = c("Non-inferior", "Futile"),
+  #   `Decision made when` = c(
+  #     "fred",
+  #     "eric"
+  #   )
+  # )
 }
 ```
 
@@ -232,7 +247,9 @@ The contrast for each strategy is then the difference between its expected days 
 ## Decision rules
 
 Decisions are made on the posterior of the contrast in the expected number of days with `r dec_state_lab(l_spec1)`.
-The same rules apply to each of deferred vs standard care and discontinue vs standard care, using a non-inferiority margin of `r sprintf("%.1f", l_spec1$dec_delta_ni)` day(s).
+The same rules apply to each of deferred vs standard care and discontinue vs standard care, using a non-inferiority margin of **`r sprintf("%.1f", l_spec1$dec_delta_ni)`** day(s).
+
+NI margin = `r sprintf("%.1f", l_spec1$dec_delta_ni)` days(s).
 
 Decisions are locked once they are made, so a decision made at an early interim is retained at later interims whatever the later data show.
 A strategy is only assessed while it is still receiving patients.
