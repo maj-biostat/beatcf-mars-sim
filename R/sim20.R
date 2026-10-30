@@ -411,7 +411,7 @@ sim20_batch <- function(
   
   list(
     d_batch = d_btch,
-    d_obs = d_obs
+    d_obs    = d_obs
   )
 }
 
@@ -1543,7 +1543,7 @@ sim20_cfg_default <- function(n_sim = 50){
       -1.56, -1, -0.53, 
       -0.07, 0.45, 2.13, 
       3.79, 4.79
-      ),
+    ),
     
     # set up as a quadratic function
     # want the time effect to initially cause an increase in symptom sev
