@@ -95,13 +95,15 @@ par1 <- l_spec1[[paste0(l_spec1$mod, "_par")]]
 
 # About this report
 
-BEAT CF MARS is a trial of antibiotic management strategies for exacerbations in cystic fibrosis (CF).
-It has a single domain with three arms. 
-In the simulation these are:
+BEAT CF MARS looks at antibiotic management strategies for exacerbations in CF.
+It has a single domain with three arms.
+For the purposes of the simulation these are taken to be:
 
 - **Standard care (SoC):** antibiotics are given from randomisation, as is usual, for `r l_spec1$abx_days_soc` days.
 - **Deferred (DEF):** antibiotics are not started until day `r l_spec1$strat_def_day` after randomisation, when a course of `r l_spec1$abx_days_def` days is given.
 - **Discontinue (DIS):** antibiotics are given from randomisation but stopped after `r l_spec1$strat_dis_day` days.
+
+although in practice, the strategies are somewhat more nuanced.
 
 The two alternative strategies (deferred and discontinue) are each compared with standard care. 
 The aim is to find out whether a strategy is *non-inferior* to standard care, i.e. whether it avoids extending the time patients spend with symptoms by more than a small margin.
@@ -116,15 +118,18 @@ A conclusion is either that the strategy is non-inferior to standard care, or th
 Once a conclusion is reached for a strategy it is dropped from allocation, and when both strategies have been resolved only standard care remains and the trial stops enrolling.
 
 This report describes simulations of hypothetical runs of the trial design under a range of assumptions.
-Each scenario assumes a different true effect of antibiotics and of the deferred and discontinue strategies, so the design's ability to correctly conclude non-inferiority when it is true (power), and to avoid concluding it when it is not (type I error), can be checked strategy by strategy.
 
 ## How the data are simulated
 
-Symptom scores are generated daily from the **onset** of the exacerbation, not from randomisation, as a Markov process: the score on a day depends on the score on the previous day, a general time trend (symptoms tend to worsen and then recover), the effect of antibiotics for each day that they are taken, and for the deferred and discontinue strategies an additional effect that accumulates for each day deferred or each day after antibiotics have been stopped.
-Patients are randomised on day `r paste(range(l_spec1$rand_days), collapse = " to ")` of their exacerbation (drawn at random for each patient), so up to randomisation the arms are identical.
+Symptom scores are generated daily from the **onset** of the exacerbation, not from randomisation.
+The progression assumes a Markov process: the score on a day depends on the score on the previous day, a general time trend (symptoms tend to worsen and then recover), the effect of antibiotics for each day that they are taken, and for the deferred and discontinue strategies an additional effect that accumulates for each day deferred or each day after antibiotics have been stopped.
 
-The analysis does not see all of this.
-It only sees the scores from randomisation onwards, on days `r paste(l_spec1$obs_days, collapse = ", ")` after allocation.
+Patients are randomised onced they reach day `r paste(range(l_spec1$rand_days), collapse = " to ")` of their exacerbation (drawn at random for each patient).
+Up until the time of randomisation the patients under each treatment arm are identical.
+
+Under the trial design, we do not collect data on patient state prior to randomisation.
+What we observe are the scores from randomisation onwards, on days `r paste(l_spec1$obs_days, collapse = ", ")` after allocation, but configurable to any combination.
+
 Three parameters (all on the log-odds scale) define the true effects in a scenario:
 
 - `b_abx`: the effect of each day on antibiotics (negative moves patients towards fewer symptoms).
@@ -144,7 +149,7 @@ for(scn in scenario_names){
 }
 ```
 
-The results data are those stored in `r params$sim_dir` and have `r scenario_files[[1]]$l_spec$n_sim` iterations per scenario.
+The results data are those stored in **`r params$sim_dir`** and have **`r scenario_files[[1]]$l_spec$n_sim`** iterations per scenario.
 
 # How to read the results
 
@@ -153,9 +158,10 @@ This report presents two things:
 1. **Summary across scenarios** - the scenarios side by side: the chance of each decision, the typical number of patients enrolled when decisions are reached, and how often the trial resolves both strategies and stops early.
 2. **Example trial** - one simulated trial from each scenario shown in detail, as a check on how the simulation behaves: the assumed true symptom trajectories, the enrolment, the observed symptoms over follow up, the model's estimated state occupancy, and the decisions made at each interim and how the allocation responded.
 
-Throughout, a difference in expected days is *strategy minus standard care*, in expected days with `r dec_state_lab(l_spec1)`.
-A negative difference favours the strategy and a positive difference means more days with symptoms.
-There is no superiority decision: a strategy is only judged against the non-inferiority margin.
+Throughout the report, the primary contrast of interest is the difference in expected days for *strategy minus standard care*, with scores `r dec_state_lab(l_spec1)`.
+
+A negative difference favours the strategy (unlikely) and a positive difference means more days with symptoms.
+There is no superiority decision: a strategy is only judged against the non-inferiority margin or futility.
 
 # Simulation configuration
 
@@ -197,7 +203,8 @@ table_decision_rules <- function(l_spec) {
 }
 ```
 
-Each batch of patients is randomised, followed for `r max(l_spec1$obs_days)` days and then analysed together with all of the earlier batches.
+Each batch of patients is randomised (repeat randomisation is currently not implemented), followed for `r max(l_spec1$obs_days)` days and then analysed together with all of the earlier batches.
+That is, at each interim, we assume that the batches represent participants completing their follow up.
 Interim `r length(l_spec1$n_batch)` is the final analysis.
 
 ```{r table-design}
@@ -213,10 +220,12 @@ Allocation to the three arms is equal (one third each) until a decision is made.
 
 Symptoms are modelled with a longitudinal ordinal logistic (proportional odds) model for the symptom score (`r length(l_spec1$symptom_score)` levels).
 The model uses a natural spline of time since randomisation (`r par1$df_time` degrees of freedom), with the deferred and discontinue arms each allowed their own time trend relative to standard care (arm by time interactions), and a random intercept for each patient to account for the repeated measures.
-The model only uses the scores observed from randomisation: it does not model the course of the exacerbation before randomisation and does not condition on the previous visit's score, which the data generating process does.
+
+The model only uses the scores observed from randomisation: it does not model the course of the exacerbation before randomisation and it no longer conditions on the previous visit's score.
 
 The decisions are not read directly from the model parameters.
 Instead, the model is used to compute the probability of being in each symptom state on each day after allocation (the state occupancy probabilities), averaging over the patient random intercepts.
+
 Summing these over days 1 to `r max(sim20_dur_days(l_spec1))` gives the expected number of days spent in each symptom state under each arm.
 The contrast for each strategy is then the difference between its expected days in the decision states (`r dec_state_lab(l_spec1)`) and those under standard care.
 
@@ -224,9 +233,9 @@ The contrast for each strategy is then the difference between its expected days 
 
 Decisions are made on the posterior of the contrast in the expected number of days with `r dec_state_lab(l_spec1)`.
 The same rules apply to each of deferred vs standard care and discontinue vs standard care, using a non-inferiority margin of `r sprintf("%.1f", l_spec1$dec_delta_ni)` day(s).
+
 Decisions are locked once they are made, so a decision made at an early interim is retained at later interims whatever the later data show.
 A strategy is only assessed while it is still receiving patients.
-If the non-inferiority rule is met it takes precedence over the futility rule.
 
 ```{r table-decision-rules}
 table_decision_rules(l_spec1) |>
@@ -239,7 +248,7 @@ The allocation weights are updated as follows:
 
 - Once a decision (non-inferior or futile) is made for a strategy, no further patients are allocated to it. The remaining arms share allocation equally.
 - Standard care is never dropped.
-- `r if (isTRUE(l_spec1$stop_when_resolved)) "When both strategies have a decision only standard care is left, and the trial stops enrolling." else "Enrolment continues to the final analysis even when both strategies have a decision."`
+- `r if (isTRUE(as.logical(l_spec1$stop_when_resolved))) "When both strategies have a decision only standard care is left, and the trial stops enrolling." else "Enrolment continues to the final analysis even when both strategies have a decision."`
 
 ```{r compute-oc, results='hide'}
 oc_by_scenario <- parallel::mclapply(scenario_files, function(l) {
@@ -507,7 +516,6 @@ print(table_summary_pars(oc_by_scenario))
 ## Chance of each decision
 
 Where a strategy is truly non-inferior (green), a non-inferior decision is the power of the design and a futile decision is a wrongly dropped strategy.
-Where it is not (amber), a non-inferior decision is a type I error.
 The assumed true differences are alongside so that the probabilities can be read against them.
 
 ```{r summary-pr-dec, results='asis'}

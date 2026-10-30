@@ -2,7 +2,7 @@ default:
   # type i error needs to be evaluated at the ni boundary (not at zero)
   desc: "Discontinue impedes recovery under antibiotic effect"
   desc_eff: "def_vs_soc: 1, dis_vs_soc: 1.25"
-  n_sim: 10
+  n_sim: 100
   mc_cores: 40
   mcmc_warmup: 1000
   mcmc_iter: 1000
@@ -15,7 +15,7 @@ default:
   mcmc_re_nodes: 7
   seed: 1
   
-  mod: "m_1"
+  mod: "m_2"
   
   # example trials
   n_ex: 4
@@ -47,7 +47,7 @@ default:
   # note the day from onset at which a pt gets randomised varies acros the sample
   # obs day 0 is the rand day for this pt then we go out daily for 28 days post
   # randomisation
-  obs_days: [0, 3, 6, 9, 12, 15, 18, 21, 24, 27]
+  obs_days: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28]
   
   # cease abx from day 7 of of symptoms if symptoms < 3
   strat_dis_day: 7 
@@ -57,14 +57,15 @@ default:
   
   abx_days_soc: 14
   abx_days_def: 14
+  abx_days_dis: 7
   
   m_1_par:
     df_time: 4
     # alpha is derived from p_init
     p_init: [
-      0.001, 0.001, 0.001, 
-      0.05, 0.05, 0.09, 
-      0.15, 0.3, 0.35,
+      0.001, 0.010, 0.050, 
+      0.082, 0.100, 0.150, 
+      0.150, 0.200, 0.250, 
       0.004, 0.003
     ]
     
@@ -72,7 +73,8 @@ default:
       -5.51, -3.97, -2.51, 
       -1.56, -1, -0.53, 
       -0.07, 0.45, 2.13, 
-      3.79, 4.79]
+      3.79, 4.79
+      ]
     
     # set up as a quadratic function
     # want the time effect to initially cause an increase in symptom sev
@@ -101,7 +103,7 @@ default:
   # decision probability thresholds - 
   
   # level of certainty we require to make claims
-  dec_thresh_ni: 0.98
+  dec_thresh_ni: 0.99
   dec_thresh_fut: 0.65
   
   stop_when_resolved: 1

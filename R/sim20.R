@@ -1435,6 +1435,8 @@ sim20_cfg_upd <- function(l_spec){
   l_spec$m_1_par$b_prev <- unlist(l_spec$m_1_par$b_prev)
   l_spec$m_1_par$b_time <- unlist(l_spec$m_1_par$b_time)
   
+  l_spec$stop_when_resolved <- as.logical(l_spec$stop_when_resolved)
+  
   l_spec <- sim20_cfg_derived(l_spec)
   
   l_spec
