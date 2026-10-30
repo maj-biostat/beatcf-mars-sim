@@ -626,7 +626,11 @@ sim20_stan_data <- function(
     trt = names(l_trt_status$d1)
   )
   
-  tb_2 <- splines::ns(d_grid$day, df = l_mod_par$df_time, Boundary.knots = range(d_grid$day))
+  # tb_2 <- splines::ns(d_grid$day, df = l_mod_par$df_time, Boundary.knots = range(d_grid$day))
+  
+  # grid must use exactly the same basis (same knots) as the data. A fresh ns()
+  # puts the knots at quantiles of the grid days rather than the observed days.
+  tb_2 <- predict(tb_1, newx = d_grid$day)
   
   # same again but using tb_2 and grid
   dis_ind <- as.numeric(d_grid$trt == "dis")
@@ -1264,6 +1268,7 @@ sim20_calibrate_trt <- function(
   tol = 1e-8
   
   # CHECK YOUR ABX EFFECTS FIRST!!!!
+  l_trt_status = sim20_trt_init()
   sim20_dur_contrast(l_spec, l_trt_status = sim20_trt_init())$contr
   
   # average duration in each state over post rand follow up period
@@ -1359,7 +1364,7 @@ sim20_dur_contrast <- function(
   dis_vs_soc <- durs["dis"] - durs["soc"]
   
   list(
-    durs = dur, contr = c(def_vs_soc = def_vs_soc, dis_vs_soc = dis_vs_soc)
+    durs = durs, contr = c(def_vs_soc = def_vs_soc, dis_vs_soc = dis_vs_soc)
   )
 }
 
@@ -1881,14 +1886,19 @@ sim20_ex_2 <- function(){
   # matching up dgp with occ probs
   l_spec <- sim20_cfg_default()
   l_spec$mod = "m_2"
-  l_spec$mcmc_type = "hmc"
+  l_spec$mcmc_type = "laplace"
   l_spec$n_batch[1] <- 1000
   l_spec$is <- 1
   l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
   l_spec$batch <- 1
-  l_spec$m_1_par$b_trt_def
-  l_spec$m_1_par$b_trt_dis
-  l_spec$m_1_par$df_time <- 4
+  l_spec$m_2_par$b_trt_def
+  l_spec$m_2_par$b_trt_dis
+  l_spec$m_2_par$df_time <- 4
+  
+  l_spec$m_2_par$p_init
+  qlogis(
+    cumsum(l_spec$m_2_par$p_init))[-length(l_spec$m_2_par$p_init)]
+  l_spec$m_2_par$alpha
   
   l_trt_status = sim20_trt_init()
   fn_decision = sim20_dec

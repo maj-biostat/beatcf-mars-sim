@@ -1,7 +1,7 @@
 default:
   # type i error needs to be evaluated at the ni boundary (not at zero)
   desc: "Antibiotic speeds recovery (def at NI margin)"
-  n_sim: 500
+  n_sim: 100
   mc_cores: 40
   mcmc_warmup: 1000
   mcmc_iter: 1000
@@ -82,7 +82,7 @@ default:
     
     # effect of trt with time    
     # def deteriorates effect of abx due to delay
-    b_trt_def: 0.02056806
+    b_trt_def: 0.02056787
     # dis deteriorates effect of abx due to discontinuation
     b_trt_dis: 0.0
   
@@ -99,7 +99,7 @@ default:
   # decision probability thresholds - 
   
   # level of certainty we require to make claims
-  dec_thresh_ni: 0.99
+  dec_thresh_ni: 0.98
   dec_thresh_fut: 0.50
   
   stop_when_resolved: 1

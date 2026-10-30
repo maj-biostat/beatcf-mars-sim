@@ -1,7 +1,7 @@
 default:
   # type i error needs to be evaluated at the ni boundary (not at zero)
   desc: "Discontinue compounds timing effects"
-  n_sim: 500
+  n_sim: 100
   mc_cores: 40
   mcmc_warmup: 1000
   mcmc_iter: 1000
@@ -84,7 +84,7 @@ default:
     # def deteriorates effect of abx due to delay
     b_trt_def: 0.0
     # dis deteriorates effect of abx due to discontinuation
-    b_trt_dis: 0.05556394
+    b_trt_dis: 0.05556287
   
   # decision reference values - think of these as the non-inferiority margins
   
@@ -99,7 +99,7 @@ default:
   # decision probability thresholds - 
   
   # level of certainty we require to make claims
-  dec_thresh_ni: 0.99
+  dec_thresh_ni: 0.98
   dec_thresh_fut: 0.50
   
   stop_when_resolved: 1
