@@ -1,0 +1,842 @@
+---
+title: "BEAT CF MARS: Simulated Trial Behaviour (sim20)"
+sidebar: false
+date: today
+comments:
+  hypothesis: false
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 2
+    code-fold: false # set to true when displaying code in report
+    code-summary: "Show underlying code"
+    embed-resources: true
+    fig-width: 9
+    fig-height: 6
+params:
+  sim_dir: "sim20-01"
+  script: "sim20.R"
+execute:
+  warning: false
+  message: false
+  echo: false # set to true if you want code to display in report
+---
+
+```{r setup}
+library(data.table)
+library(ggplot2)
+library(gt)
+library(qs2)
+library(here)
+library(scales)
+library(stringr)
+
+# --- Safely bring in the analysis functions without re-running the sim ------
+# sim20.R guards its own execution with `if (!interactive())`, which is FALSE 
+# both under Rscript AND under Quarto rendering - so sourcing it naively here 
+# would also kick off a full simulation run (and compile the stan models). 
+# Setting this env var before sourcing prevents both, see the guards in sim20.R
+# 
+# NB sourcing sim20.R attaches {config}, which masks merge(). Use base::merge()
+# explicitly in this report.
+Sys.setenv(SIM20_SOURCE_ONLY = "true")
+source(here::here("R", params$script))
+
+# --- plain-language labels, reused throughout -------------------------------
+# contrasts are strategy minus standard care in expected days with symptoms in 
+# the decision states (negative = fewer days, which is better). 
+contrast_labs <- c(
+  def_vs_soc = "Deferred\nvs standard care",
+  dis_vs_soc = "Discontinue\nvs standard care"
+)
+rule_labs <- c(ni = "Non-inferior", fut = "Futile")
+arm_labs <- sim20_arm_labs()
+
+wrap_lab <- function(x) str_wrap(x, width = 28)
+
+# decision states as a readable label e.g. "symptom NRS 3-10". The score is the
+# NRS shifted up by one (1 = NRS 0)
+dec_state_lab <- function(l_spec) {
+  nrs <- sort(l_spec$symptom_dec_scores) - 1
+  if (all(diff(nrs) == 1)) {
+    sprintf("symptom NRS %d-%d", min(nrs), max(nrs))
+  } else {
+    paste0("symptom NRS ", paste(nrs, collapse = ", "))
+  }
+}
+
+# groups of symptom scores (sim20_score_grp) on the NRS scale
+grp_def <- sim20_score_grp()
+nrs_rng <- function(x) sprintf("NRS %d-%d", min(x) - 1, max(x) - 1)
+grp_labs <- c(
+  usual   = sprintf("Usual (%s)", nrs_rng(grp_def$usual)), 
+  mild    = sprintf("Mild (%s)", nrs_rng(grp_def$mild)), 
+  mod     = sprintf("Moderate (%s)", nrs_rng(grp_def$mod)), 
+  reqhosp = sprintf("Requires hospitalisation (%s)", nrs_rng(grp_def$reqhosp))
+)
+grp_cols <- c(
+  usual = "#4575b4", mild = "#91bfdb", mod = "#fc8d59", reqhosp = "#d73027")
+```
+
+```{r load-data}
+f_list <- list.files(
+  here::here("data", params$sim_dir), pattern = "\\.qs2$", full.names = TRUE)
+
+scenario_files <- lapply(f_list, qs2::qs_read)
+
+scenario_names <- vapply(scenario_files, function(x) x$l_spec$desc, character(1))
+names(scenario_files) <- scenario_names
+
+# design and decision rules are common to the scenarios (checked below)
+l_spec1 <- scenario_files[[1]]$l_spec
+par1 <- l_spec1[[paste0(l_spec1$mod, "_par")]]
+```
+
+# About this report
+
+BEAT CF MARS is a trial of antibiotic management strategies for exacerbations in cystic fibrosis (CF).
+It has a single domain with three arms. 
+In the simulation these are:
+
+- **Standard care (SoC):** antibiotics are given from randomisation, as is usual, for `r l_spec1$abx_days_soc` days.
+- **Deferred (DEF):** antibiotics are not started until day `r l_spec1$strat_def_day` after randomisation, when a course of `r l_spec1$abx_days_def` days is given.
+- **Discontinue (DIS):** antibiotics are given from randomisation but stopped after `r l_spec1$strat_dis_day` days.
+
+The two alternative strategies (deferred and discontinue) are each compared with standard care. 
+The aim is to find out whether a strategy is *non-inferior* to standard care, i.e. whether it avoids extending the time patients spend with symptoms by more than a small margin.
+
+The primary outcome is the cumulative number of days with `r dec_state_lab(l_spec1)` over days 1 to `r max(sim20_dur_days(l_spec1))` after allocation. 
+Symptoms are recorded on an 11-point numerical rating scale (NRS, 0 to 10) and grouped as usual (`r nrs_rng(grp_def$usual)`), mild (`r nrs_rng(grp_def$mild)`), moderate (`r nrs_rng(grp_def$mod)`) or requiring hospitalisation (`r nrs_rng(grp_def$reqhosp)`).
+Fewer days with symptoms is better.
+
+Patients are enrolled in batches.
+At each interim analysis, the trial looks at all of the data collected to date and asks whether the evidence is strong enough to draw a conclusion about each strategy.
+A conclusion is either that the strategy is non-inferior to standard care, or that it is futile (it is likely to extend the time with symptoms by more than the margin).
+Once a conclusion is reached for a strategy it is dropped from allocation, and when both strategies have been resolved only standard care remains and the trial stops enrolling.
+
+This report describes simulations of hypothetical runs of the trial design under a range of assumptions.
+Each scenario assumes a different true effect of antibiotics and of the deferred and discontinue strategies, so the design's ability to correctly conclude non-inferiority when it is true (power), and to avoid concluding it when it is not (type I error), can be checked strategy by strategy.
+
+## How the data are simulated
+
+Symptom scores are generated daily from the **onset** of the exacerbation, not from randomisation, as a Markov process: the score on a day depends on the score on the previous day, a general time trend (symptoms tend to worsen and then recover), the effect of antibiotics for each day that they are taken, and for the deferred and discontinue strategies an additional effect that accumulates for each day deferred or each day after antibiotics have been stopped.
+Patients are randomised on day `r paste(range(l_spec1$rand_days), collapse = " to ")` of their exacerbation (drawn at random for each patient), so up to randomisation the arms are identical.
+
+The analysis does not see all of this.
+It only sees the scores from randomisation onwards, on days `r paste(l_spec1$obs_days, collapse = ", ")` after allocation.
+Three parameters (all on the log-odds scale) define the true effects in a scenario:
+
+- `b_abx`: the effect of each day on antibiotics (negative moves patients towards fewer symptoms).
+- `b_trt_def`: the extra effect of each day that antibiotics are deferred (positive is worse).
+- `b_trt_dis`: the extra effect of each day after antibiotics are discontinued (positive is worse).
+
+The deferred and discontinue effects only operate if antibiotics have an effect (`b_abx` is not zero).
+These parameters are not recovered directly by the analysis. 
+What matters is the resulting true difference between each strategy and standard care in the expected number of days with symptoms, which is derived from the data generating process using the same definition as the analysis.
+
+This report covers `r length(scenario_files)` scenario(s):
+
+```{r , results='asis'}
+cat("\n")
+for(scn in scenario_names){
+  cat("\n+ ", scn, "\n")
+}
+```
+
+The results data are those stored in `r params$sim_dir` and have `r scenario_files[[1]]$l_spec$n_sim` iterations per scenario.
+
+# How to read the results
+
+This report presents two things:
+
+1. **Summary across scenarios** - the scenarios side by side: the chance of each decision, the typical number of patients enrolled when decisions are reached, and how often the trial resolves both strategies and stops early.
+2. **Example trial** - one simulated trial from each scenario shown in detail, as a check on how the simulation behaves: the assumed true symptom trajectories, the enrolment, the observed symptoms over follow up, the model's estimated state occupancy, and the decisions made at each interim and how the allocation responded.
+
+Throughout, a difference in expected days is *strategy minus standard care*, in expected days with `r dec_state_lab(l_spec1)`.
+A negative difference favours the strategy and a positive difference means more days with symptoms.
+There is no superiority decision: a strategy is only judged against the non-inferiority margin.
+
+# Simulation configuration
+
+The tables below describe parts of the design that are the same across every scenario in this report - only the assumed true effects differ.
+
+```{r config-tables}
+# these are assumed common to every scenario file - check that, and warn
+# (rather than silently mislead) if a future scenario ever differs
+cfg_keys <- c(
+  "n_batch", "obs_days", "rand_days", "symptom_dec_scores", "dec_delta_ni", 
+  "dec_thresh_ni", "dec_thresh_fut", "stop_when_resolved", "strat_def_day", 
+  "strat_dis_day", "abx_days_soc", "abx_days_def", "abx_days_dis")
+cfg_list <- lapply(scenario_files, function(x) {
+  c(x$l_spec[cfg_keys], list(df_time = x$l_spec[[paste0(x$l_spec$mod, "_par")]]$df_time))
+})
+if (length(unique(cfg_list)) > 1) {
+  warning("Enrolment and/or decision rules differ across scenario files - the single 'simulation configuration' summary below no longer applies to all of them.")
+}
+
+table_design <- function(l_spec) {
+  data.table(
+    Interim = seq_along(l_spec$n_batch),
+    `Patients enrolled in this batch` = l_spec$n_batch,
+    `Cumulative patients enrolled` = cumsum(l_spec$n_batch)
+  )
+}
+
+table_decision_rules <- function(l_spec) {
+  m <- function(x) sprintf("%+.2f", x)
+  data.table(
+    Rule = c("Non-inferior", "Futile"),
+    `Decision made when` = c(
+      sprintf("Pr(difference < %s days) > %s", 
+              m(l_spec$dec_delta_ni), percent(l_spec$dec_thresh_ni, accuracy = 1)),
+      sprintf("Pr(difference > %s days) > %s", 
+              m(l_spec$dec_delta_ni), percent(l_spec$dec_thresh_fut, accuracy = 1))
+    )
+  )
+}
+```
+
+Each batch of patients is randomised, followed for `r max(l_spec1$obs_days)` days and then analysed together with all of the earlier batches.
+Interim `r length(l_spec1$n_batch)` is the final analysis.
+
+```{r table-design}
+table_design(l_spec1) |>
+  gt() |>
+  tab_header(title = "Enrolment and interim analyses") |>
+  tab_options(table.font.size = 13)
+```
+
+Allocation to the three arms is equal (one third each) until a decision is made.
+
+## Analysis model
+
+Symptoms are modelled with a longitudinal ordinal logistic (proportional odds) model for the symptom score (`r length(l_spec1$symptom_score)` levels).
+The model uses a natural spline of time since randomisation (`r par1$df_time` degrees of freedom), with the deferred and discontinue arms each allowed their own time trend relative to standard care (arm by time interactions), and a random intercept for each patient to account for the repeated measures.
+The model only uses the scores observed from randomisation: it does not model the course of the exacerbation before randomisation and does not condition on the previous visit's score, which the data generating process does.
+
+The decisions are not read directly from the model parameters.
+Instead, the model is used to compute the probability of being in each symptom state on each day after allocation (the state occupancy probabilities), averaging over the patient random intercepts.
+Summing these over days 1 to `r max(sim20_dur_days(l_spec1))` gives the expected number of days spent in each symptom state under each arm.
+The contrast for each strategy is then the difference between its expected days in the decision states (`r dec_state_lab(l_spec1)`) and those under standard care.
+
+## Decision rules
+
+Decisions are made on the posterior of the contrast in the expected number of days with `r dec_state_lab(l_spec1)`.
+The same rules apply to each of deferred vs standard care and discontinue vs standard care, using a non-inferiority margin of `r sprintf("%.1f", l_spec1$dec_delta_ni)` day(s).
+Decisions are locked once they are made, so a decision made at an early interim is retained at later interims whatever the later data show.
+A strategy is only assessed while it is still receiving patients.
+If the non-inferiority rule is met it takes precedence over the futility rule.
+
+```{r table-decision-rules}
+table_decision_rules(l_spec1) |>
+  gt() |>
+  tab_header(title = "Decision rules") |>
+  tab_options(table.font.size = 13)
+```
+
+The allocation weights are updated as follows:
+
+- Once a decision (non-inferior or futile) is made for a strategy, no further patients are allocated to it. The remaining arms share allocation equally.
+- Standard care is never dropped.
+- `r if (isTRUE(l_spec1$stop_when_resolved)) "When both strategies have a decision only standard care is left, and the trial stops enrolling." else "Enrolment continues to the final analysis even when both strategies have a decision."`
+
+```{r compute-oc, results='hide'}
+oc_by_scenario <- parallel::mclapply(scenario_files, function(l) {
+  sim20_smry_all(l$r, l$l_spec)
+}, mc.cores = min(6, length(scenario_files)))
+```
+
+```{r narrative-helper}
+# statement of the scenario's assumed truth directly from the generating 
+# parameters and the true differences in expected days in the decision states
+scenario_narrative <- function(oc) {
+  l_spec <- oc$l_spec
+  par <- l_spec[[paste0(l_spec$mod, "_par")]]
+  truth <- oc$d_true[state == "dec"]
+  tol <- 0.01
+  
+  if (par$b_abx == 0) {
+    return("Antibiotics have no effect on symptoms (`b_abx` = 0), so the effects of deferring or discontinuing them are also zero. All three arms are identical and every true difference is exactly zero. Non-inferiority is true for both strategies, so a non-inferior decision is a correct decision (power).")
+  }
+  
+  gen <- sprintf(
+    "Antibiotics have an effect (`b_abx` = %s per day). Deferral adds `b_trt_def` = %s per day deferred and discontinuation adds `b_trt_dis` = %s per day after stopping.", 
+    signif(par$b_abx, 3), signif(par$b_trt_def, 3), signif(par$b_trt_dis, 3))
+  
+  status <- function(x) {
+    fcase(
+      abs(x - l_spec$dec_delta_ni) <= tol, "right at the margin, so a non-inferior decision would be a type I error",
+      x < l_spec$dec_delta_ni, "inside the margin, so non-inferiority is true",
+      default = "beyond the margin, so non-inferiority is false and a non-inferior decision would be a type I error")
+  }
+  eff <- sprintf(
+    "**%s** has a true difference of %.2f days in the expected number of days with %s (%s)",
+    gsub("\n", " ", contrast_labs[truth$contrast]), truth$truth, 
+    dec_state_lab(l_spec), status(truth$truth))
+  
+  paste0(gen, " ", paste(eff, collapse = "; "), ".")
+}
+```
+
+```{r summary-fns}
+# --- summary across all scenarios -------------------------------------------
+# the columns of the decision tables: each strategy has a non-inferior, a 
+# futile and a no decision outcome. 
+dec_cols <- CJ(
+  contrast = names(contrast_labs), rule = c("ni", "fut", "none"), sorted = FALSE)
+dec_cols[, col := paste(contrast, rule, sep = "_")]
+dec_cols[, sub_lab := fcase(
+  rule == "ni", "Non-inferior", rule == "fut", "Futile", default = "No decision")]
+truth_cols <- paste0("truth_", names(contrast_labs))
+
+# add the spanner over the decisions for each comparison
+add_dec_spanners <- function(tbl, cols = dec_cols) {
+  for (ct in names(contrast_labs)) {
+    tbl <- tab_spanner(
+      tbl, label = gsub("\n", " ", contrast_labs[ct]), 
+      columns = cols[contrast == ct, col])
+  }
+  tbl
+}
+
+# the generating parameters for each scenario
+table_summary_pars <- function(oc_list) {
+  d <- rbindlist(lapply(names(oc_list), function(scn) {
+    l_spec <- oc_list[[scn]]$l_spec
+    par <- l_spec[[paste0(l_spec$mod, "_par")]]
+    data.table(
+      Scenario = scn, b_abx = par$b_abx, 
+      b_trt_def = par$b_trt_def, b_trt_dis = par$b_trt_dis)
+  }))
+  gt(d, rowname_col = "Scenario") |>
+    tab_header(
+      title = "Assumed true effects, by scenario",
+      subtitle = "Parameters of the data generating process (log-odds scale)") |>
+    cols_label(
+      b_abx = "Antibiotic effect per day on antibiotics (b_abx)",
+      b_trt_def = "Extra effect per day deferred (b_trt_def)", 
+      b_trt_dis = "Extra effect per day after stopping (b_trt_dis)") |>
+    fmt_number(columns = c("b_abx", "b_trt_def", "b_trt_dis"), decimals = 3) |>
+    tab_source_note(
+      "Negative values move patients towards fewer symptoms, positive values towards more. The deferred and discontinue effects only operate if b_abx is not zero.") |>
+    tab_options(table.font.size = 12)
+}
+
+# one row per scenario, one column per decision. i_anlys picks the interim, the
+# default (NULL) is the last interim analysis of each scenario, i.e. the end of 
+# the trial. Decisions are locked so these are cumulative probabilities.
+summary_pr_dec <- function(oc_list, i_anlys = NULL) {
+  
+  d <- rbindlist(lapply(names(oc_list), function(scn) {
+    d_pr <- oc_list[[scn]]$dec_pr
+    i <- if (is.null(i_anlys)) max(d_pr$i_anlys) else min(i_anlys, max(d_pr$i_anlys))
+    d_i <- d_pr[i_anlys == i, .(contrast, rule = as.character(rule), pr = mu)]
+    # no decision is whatever is left
+    d_i <- rbind(d_i, d_i[, .(rule = "none", pr = pmax(1 - sum(pr), 0)), by = contrast])
+    d_i[, Scenario := scn]
+    d_i
+  }))
+  d[, col := paste(contrast, rule, sep = "_")]
+  d_w <- dcast(d, Scenario ~ col, value.var = "pr")
+  
+  # assumed true differences in the decision states, for context
+  d_tru <- rbindlist(lapply(names(oc_list), function(scn) {
+    t <- oc_list[[scn]]$d_true[state == "dec", .(contrast, truth)]
+    t[, `:=`(Scenario = scn, col = paste0("truth_", contrast))]
+    t
+  }))
+  d_tru_w <- dcast(d_tru, Scenario ~ col, value.var = "truth")
+  
+  d_out <- base::merge(d_tru_w, d_w, by = "Scenario")
+  d_out <- d_out[match(names(oc_list), Scenario)]
+  setcolorder(d_out, c("Scenario", truth_cols, dec_cols$col))
+  d_out[]
+}
+
+table_summary_pr_dec <- function(oc_list, i_anlys = NULL) {
+  
+  d <- summary_pr_dec(oc_list, i_anlys)
+  when <- if (is.null(i_anlys)) "by the end of the trial" else sprintf("by interim %d", i_anlys)
+  l_spec <- oc_list[[1]]$l_spec
+  margin <- l_spec$dec_delta_ni
+  # a true difference within this of the margin is treated as being at the margin
+  tol <- 0.01
+  n_sim <- min(vapply(oc_list, function(o) o$l_spec$n_sim, numeric(1)))
+  
+  labs <- c(
+    setNames(as.list(c("Deferred vs SoC", "Discontinue vs SoC")), truth_cols),
+    setNames(as.list(dec_cols$sub_lab), dec_cols$col))
+  
+  tbl <- gt(d, rowname_col = "Scenario") |>
+    tab_header(
+      title = "Chance of each decision, by scenario",
+      subtitle = sprintf("Cumulative probability %s", when)) |>
+    tab_spanner(label = "Assumed true difference in days", columns = truth_cols) |>
+    cols_label(.list = labs) |>
+    fmt_number(columns = truth_cols, decimals = 2) |>
+    fmt_percent(columns = dec_cols$col, decimals = 0) |>
+    data_color(
+      columns = dec_cols$col, palette = c("white", "#4575b4"), 
+      domain = c(0, 1))
+  
+  # shade the assumed truth: green where non-inferiority is true (a non-inferior 
+  # decision is power), amber where it is false (a non-inferior decision is a 
+  # type I error)
+  for (tc in truth_cols) {
+    tbl <- tbl |>
+      tab_style(
+        style = cell_fill(color = "#d9f0d3"),
+        locations = cells_body(columns = tc, rows = d[[tc]] < margin - tol)) |>
+      tab_style(
+        style = cell_fill(color = "#fdd9b5"),
+        locations = cells_body(columns = tc, rows = d[[tc]] >= margin - tol))
+  }
+  
+  tbl <- tbl |>
+    tab_source_note(paste0(
+      "True differences are strategy minus standard care in expected days with ", 
+      dec_state_lab(l_spec), " (negative favours the strategy). The non-inferiority margin is ", 
+      sprintf("%.1f", margin), " day(s). Green: the strategy is truly non-inferior, so ",
+      "the chance of a non-inferior decision is the power. Amber: the strategy is at or beyond ",
+      "the margin, so the chance of a non-inferior decision is the type I error.")) |>
+    tab_source_note(sprintf(
+      "Each percentage is based on %d simulated trials per scenario (Monte Carlo standard error at most %.1f percentage points).",
+      n_sim, 100 * 0.5 / sqrt(n_sim))) |>
+    tab_options(table.font.size = 12)
+  add_dec_spanners(tbl)
+}
+
+# expected number enrolled at the time of each decision, among the trials that 
+# reached it
+summary_n_dec <- function(oc_list) {
+  
+  cols <- dec_cols[rule != "none"]
+  d <- rbindlist(lapply(names(oc_list), function(scn) {
+    d_s <- oc_list[[scn]]$l_dec_info$d_smry[, .(contrast, rule = as.character(rule), mu_n_enrl)]
+    d_s <- base::merge(cols[, .(contrast, rule)], d_s, by = c("contrast", "rule"), all.x = TRUE)
+    d_s[, Scenario := scn]
+    d_s
+  }))
+  d[, col := paste(contrast, rule, sep = "_")]
+  d_w <- dcast(d, Scenario ~ col, value.var = "mu_n_enrl")
+  d_w <- d_w[match(names(oc_list), Scenario)]
+  setcolorder(d_w, c("Scenario", cols$col))
+  d_w[]
+}
+
+table_summary_n_dec <- function(oc_list) {
+  
+  cols <- dec_cols[rule != "none"]
+  d <- summary_n_dec(oc_list)
+  labs <- setNames(as.list(cols$sub_lab), cols$col)
+  
+  tbl <- gt(d, rowname_col = "Scenario") |>
+    tab_header(
+      title = "Expected number enrolled at the time of each decision, by scenario",
+      subtitle = "Among the trials that reached the decision") |>
+    cols_label(.list = labs) |>
+    fmt_number(columns = cols$col, decimals = 0, use_seps = FALSE) |>
+    sub_missing(missing_text = "-") |>
+    tab_source_note(paste0(
+      "A dash means the decision was never reached. Each value is conditional on ",
+      "the decision being reached, so is based on few trials when the chance of ",
+      "the decision (previous table) is small.")) |>
+    tab_options(table.font.size = 12)
+  add_dec_spanners(tbl, cols)
+}
+
+# trial resolution (both strategies decided) and overall trial size, by scenario
+summary_trial <- function(oc_list) {
+  
+  rbindlist(lapply(names(oc_list), function(scn) {
+    l_tr <- oc_list[[scn]]$l_trial
+    data.table(
+      Scenario = scn,
+      pr_res = l_tr$d_pr[i_anlys == max(i_anlys), mu],
+      n_res = l_tr$d_n$mu_n_enrl,
+      n_trial = l_tr$d_trial$mu_n_enrl,
+      pr_stop_early = l_tr$d_trial$pr_stop_early
+    )
+  }))
+}
+
+table_summary_trial <- function(oc_list) {
+  
+  d <- summary_trial(oc_list)
+  
+  gt(d, rowname_col = "Scenario") |>
+    tab_header(
+      title = "Trial resolution and trial size, by scenario",
+      subtitle = "By the end of the trial") |>
+    cols_label(.list = list(
+      pr_res = "Chance both strategies decided", 
+      n_res = "Expected no. enrolled when both decided",
+      n_trial = "Expected no. enrolled", 
+      pr_stop_early = "Chance stopped before maximum")) |>
+    fmt_percent(columns = c("pr_res", "pr_stop_early"), decimals = 0) |>
+    fmt_number(columns = c("n_res", "n_trial"), decimals = 0, use_seps = FALSE) |>
+    sub_missing(missing_text = "-") |>
+    tab_source_note(paste0(
+      "The trial is resolved once both strategies have a decision (non-inferior or futile), ",
+      "leaving only standard care. The number enrolled when both were decided is ",
+      "among the trials in which that happened.")) |>
+    tab_options(table.font.size = 12)
+}
+```
+
+# Summary across scenarios
+
+This section puts the scenarios side by side so that they can be assessed at a high level at once.
+Each row is a scenario.
+The detail behind each row is in the example trials that follow.
+
+## Assumed true effects
+
+The separate parameters in the generator shown below are a scenario-design device.
+The analysis doesn't need to recover them.
+The antibiotic term directs whether antibiotics are being assumed to have an impact on recovery.
+The presence of any antibiotic effect allows us to induce effects in the recovery trajectory purely as a function of the alternative schedules.
+The deferred and discontinue parameters allow us to create compounding effects beyond those purely related to timing.
+For example, the potential for relapse or the impact of excessive deterioration on recovery.
+
+```{r summary-pars, results='asis'}
+print(table_summary_pars(oc_by_scenario))
+```
+
+## Chance of each decision
+
+Where a strategy is truly non-inferior (green), a non-inferior decision is the power of the design and a futile decision is a wrongly dropped strategy.
+Where it is not (amber), a non-inferior decision is a type I error.
+The assumed true differences are alongside so that the probabilities can be read against them.
+
+```{r summary-pr-dec, results='asis'}
+print(table_summary_pr_dec(oc_by_scenario))
+```
+
+## Expected number enrolled at each decision
+
+```{r summary-n-dec, results='asis'}
+print(table_summary_n_dec(oc_by_scenario))
+```
+
+## Trial resolution and trial size
+
+```{r summary-trial, results='asis'}
+print(table_summary_trial(oc_by_scenario))
+```
+
+```{r example-fns}
+# --- example trial: labels and plotting functions ---------------------------
+
+# arms in a fixed order (soc, def, dis) with the number of patients allocated 
+# to the arm in the label
+cell_levels <- function(ex) {
+  n_arm <- ex$d_enrol[, .(n = sum(n)), by = trt]
+  lab <- setNames(
+    sprintf("%s\n(n = %d)", arm_labs[as.character(n_arm$trt)], n_arm$n), 
+    as.character(n_arm$trt))
+  lab[names(arm_labs)]
+}
+
+# add the arm (as a factor with the number of patients) to the data
+prep_cells <- function(x, ex) {
+  x <- copy(x)
+  lab <- cell_levels(ex)
+  x[, cell := factor(lab[as.character(trt)], levels = lab)]
+  x[]
+}
+
+# narrative for the example: size, decisions made and the arms left
+example_narrative <- function(ex, l_spec) {
+  d_last <- ex$d_dec[i_anlys == max(i_anlys)]
+  n_dec <- d_last[!is.na(dec)]
+  d_lab <- sim20_dec_labs()[, .(contrast, dec = rule, dec_lab = lab)]
+  n_dec <- base::merge(n_dec, d_lab, by = c("contrast", "dec"), all.x = TRUE)
+  setorder(n_dec, i_dec, contrast)
+  n_at <- ex$d_dec[, .(n_pt = n_pt[1]), by = i_anlys]
+  
+  dec_txt <- if (nrow(n_dec) == 0) {
+    "No decisions were made in this trial."
+  } else {
+    paste0("Decisions made: ", paste(sprintf(
+      "%s at interim %d (n = %d)", n_dec$dec_lab, n_dec$i_dec, 
+      n_at$n_pt[match(n_dec$i_dec, n_at$i_anlys)]), collapse = "; "), ".")
+  }
+  
+  w_end <- ex$d_wgt[i_anlys == max(i_anlys)]
+  left_txt <- paste(arm_labs[w_end[w_new > 0, arm]], collapse = " / ")
+  
+  sprintf(
+    "This is simulated trial number %d. It ran %d of the %d planned interim analyses and enrolled %d of a possible %d patients. %s Arms still receiving patients after the last analysis: %s.",
+    ex$ix, ex$n_anlys, length(l_spec$n_batch), ex$n_enrol, sum(l_spec$n_batch), 
+    dec_txt, left_txt)
+}
+
+# assumed true symptom trajectory from the onset of symptoms (all days, 
+# including those before randomisation that the analysis does not see)
+plot_ex_onset <- function(ex, l_spec) {
+  d <- copy(ex$d_true_onset)
+  d[, cell := factor(arm_labs[trt], levels = arm_labs)]
+  
+  ggplot(d, aes(x = day_sympt, y = truth, colour = symptoms)) +
+    annotate(
+      "rect", xmin = min(l_spec$rand_days), xmax = max(l_spec$rand_days), 
+      ymin = -Inf, ymax = Inf, fill = "grey80", alpha = 0.5) +
+    geom_line(linewidth = 0.6) +
+    facet_wrap(~ cell, ncol = 3) +
+    scale_colour_manual(values = grp_cols, labels = grp_labs) +
+    scale_y_continuous(labels = percent) +
+    labs(x = "Day of exacerbation (1 = onset of symptoms)", 
+         y = "True probability in symptom group",
+         colour = "Symptoms",
+         caption = str_wrap("Assumed truth, averaged over the days patients may be randomised. The grey band marks the days on which patients can be randomised; before randomisation the arms are identical. The analysis only sees the days after randomisation.", 110)) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom", strip.text = element_text(face = "bold")) +
+    guides(colour = guide_legend(nrow = 2))
+}
+
+# cumulative enrolment by interim and arm
+plot_ex_enrol <- function(ex) {
+  d <- copy(ex$d_enrol)
+  d[, arm_lab := factor(arm_labs[as.character(trt)], levels = arm_labs)]
+  
+  ggplot(d, aes(x = batch, y = n_cum, colour = arm_lab, shape = arm_lab)) +
+    geom_line(linewidth = 0.5) +
+    geom_point(size = 2) +
+    scale_x_continuous(breaks = unique(d$batch)) +
+    labs(x = "Interim analysis (patients in a batch are enrolled before the analysis)", 
+         y = "Cumulative patients enrolled",
+         colour = "Arm", shape = "Arm") +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom")
+}
+
+# target allocation entering each batch vs realised allocation
+table_ex_alloc <- function(ex) {
+  d <- copy(ex$d_alloc)
+  d[, Batch := sprintf("Batch %d (n = %d)", batch, n_batch)]
+  d[, .(
+    Batch,
+    Arm = arm_labs[arm],
+    `Target allocation` = percent(target, accuracy = 1),
+    `Patients allocated` = n,
+    `Realised allocation` = percent(realised, accuracy = 1)
+  )] |>
+    gt(groupname_col = "Batch") |>
+    tab_header(title = "Target and realised allocation by batch") |>
+    tab_options(table.font.size = 13)
+}
+
+# symptom score at randomisation observed in the example vs the true 
+# distribution
+plot_ex_base <- function(ex) {
+  d <- copy(ex$d_base)
+  d[, nrs := score - 1L]
+  ggplot(d, aes(x = nrs)) +
+    geom_col(aes(y = obs), fill = "grey70", width = 0.8) +
+    geom_point(aes(y = truth), shape = 4, colour = "firebrick", 
+               size = 2.5, stroke = 1) +
+    scale_x_continuous(breaks = d$nrs) +
+    scale_y_continuous(labels = percent) +
+    labs(x = "Symptom score at randomisation (NRS)", y = "Proportion of patients",
+         caption = str_wrap("Bars = observed in the example trial. Red cross = true distribution at randomisation, used to generate the data.", 110)) +
+    theme_minimal(base_size = 12)
+}
+
+# observed proportion in each symptom group by day and arm
+plot_ex_obs_day <- function(ex) {
+  d <- prep_cells(ex$d_obs_day, ex)
+  
+  ggplot(d, aes(x = factor(day), y = prop, fill = symptoms)) +
+    geom_col(width = 0.85) +
+    facet_wrap(~ cell, ncol = 3) +
+    scale_fill_manual(values = grp_cols, labels = grp_labs) +
+    scale_y_continuous(labels = percent) +
+    labs(x = "Day after allocation (0 = randomisation)", 
+         y = "Proportion of patients", fill = "Symptoms") +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom", strip.text = element_text(face = "bold")) +
+    guides(fill = guide_legend(nrow = 2))
+}
+
+# estimated occupancy of each symptom group (average over follow up days) by 
+# interim and arm
+plot_ex_sop_progress <- function(ex, l_spec) {
+  d <- prep_cells(ex$d_sop_avg, ex)
+  d_obs <- prep_cells(ex$d_obs_int, ex)
+  d_tru <- prep_cells(ex$d_true_avg, ex)
+  
+  ggplot(d, aes(x = i_anlys, colour = symptoms, fill = symptoms)) +
+    geom_hline(data = d_tru, aes(yintercept = truth, colour = symptoms), 
+               linetype = "dashed", linewidth = 0.4) +
+    geom_ribbon(aes(ymin = q_025, ymax = q_975), alpha = 0.15, colour = NA) +
+    geom_line(aes(y = mu), linewidth = 0.5) +
+    geom_point(aes(y = mu), size = 1) +
+    geom_point(data = d_obs, aes(y = prop), shape = 1, size = 2) +
+    facet_wrap(~ cell, ncol = 3) +
+    scale_colour_manual(values = grp_cols, labels = grp_labs) +
+    scale_fill_manual(values = grp_cols, labels = grp_labs) +
+    scale_x_continuous(breaks = unique(d$i_anlys)) +
+    scale_y_continuous(labels = percent) +
+    labs(x = "Interim analysis", 
+         y = "Average proportion of follow up in symptom group",
+         colour = "Symptoms", fill = "Symptoms",
+         caption = str_wrap(sprintf("Lines and bands = estimated occupancy (posterior mean and 95%% credible interval) from the data to each interim. Open circles = observed proportion of follow up observations for the patients enrolled to each interim. Dashed lines = true values. All are averaged over the days on which patients are observed after allocation (days %s), so they can be compared directly.", paste(sim20_obs_days_fu(l_spec), collapse = ", ")), 110)) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom", strip.text = element_text(face = "bold")) +
+    guides(colour = guide_legend(nrow = 2), fill = guide_legend(nrow = 2))
+}
+
+# estimated occupancy of each symptom group by day at the last analysis, with 
+# the observed proportions and the truth 
+plot_ex_sop_day <- function(ex) {
+  d <- prep_cells(ex$d_sop_day[i_anlys == max(i_anlys)], ex)
+  d_obs <- prep_cells(ex$d_obs_day, ex)
+  d_tru <- prep_cells(ex$d_true_day, ex)
+  
+  ggplot(d, aes(x = day, colour = symptoms, fill = symptoms)) +
+    geom_line(data = d_tru, aes(y = truth), linetype = "dashed", linewidth = 0.4) +
+    geom_ribbon(aes(ymin = q_025, ymax = q_975), alpha = 0.15, colour = NA) +
+    geom_line(aes(y = mu), linewidth = 0.5) +
+    geom_point(data = d_obs, aes(y = prop), shape = 1, size = 2) +
+    facet_wrap(~ cell, ncol = 3) +
+    scale_colour_manual(values = grp_cols, labels = grp_labs) +
+    scale_fill_manual(values = grp_cols, labels = grp_labs) +
+    scale_x_continuous(breaks = sort(unique(d_obs$day))) +
+    scale_y_continuous(labels = percent) +
+    labs(x = "Day after allocation (0 = randomisation)", 
+         y = "Occupancy probability",
+         colour = "Symptoms", fill = "Symptoms",
+         caption = str_wrap(sprintf("Last analysis (interim %d). Lines and bands = estimated occupancy probability (posterior mean and 95%% credible interval). Open circles = observed proportion of patients in the group on the days observed. Dashed lines = true values.", max(d$i_anlys)), 110)) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom", strip.text = element_text(face = "bold")) +
+    guides(colour = guide_legend(nrow = 2), fill = guide_legend(nrow = 2))
+}
+
+# posterior for each decision contrast at each interim against the margin
+plot_ex_decisions <- function(ex, oc) {
+  l_spec <- oc$l_spec
+  d <- copy(ex$d_dec)
+  d_lab <- sim20_dec_labs()[, .(contrast, dec = rule, dec_lab = lab)]
+  d <- base::merge(d, d_lab, by = c("contrast", "dec"), all.x = TRUE)
+  lev <- wrap_lab(contrast_labs)
+  d[, contrast_lab := factor(wrap_lab(contrast_labs[contrast]), levels = lev)]
+  
+  truth <- oc$d_true[state == "dec", .(contrast, truth)]
+  truth[, contrast_lab := factor(wrap_lab(contrast_labs[contrast]), levels = lev)]
+  
+  dec_fill <- setNames(
+    ifelse(d_lab$dec == "ni", "#4575b4", "#d73027"), d_lab$dec_lab)
+  
+  ggplot(d, aes(x = i_anlys)) +
+    geom_hline(yintercept = l_spec$dec_delta_ni, colour = "steelblue", linetype = "dotted") +
+    geom_hline(data = truth, aes(yintercept = truth), colour = "firebrick", linetype = "dashed") +
+    geom_pointrange(aes(y = mu, ymin = q_025, ymax = q_975), size = 0.4) +
+    geom_point(data = d[dec_now == TRUE], aes(y = mu, fill = dec_lab), 
+               shape = 23, size = 4) +
+    facet_wrap(~ contrast_lab, ncol = 2, scales = "free_y") +
+    scale_x_continuous(breaks = unique(d$i_anlys)) +
+    scale_fill_manual(values = dec_fill) +
+    labs(x = "Interim analysis", 
+         y = paste0("Difference in expected days (", dec_state_lab(l_spec), ")"),
+         fill = "Decision made",
+         caption = str_wrap("Points and bars = posterior mean and 95% credible interval at each interim. Dotted blue = non-inferiority margin (the same margin is used for the futility rule). Dashed red = assumed true value. Diamonds mark the interim at which a decision was made.", 110)) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom", strip.text = element_text(face = "bold")) +
+    guides(fill = guide_legend(nrow = 2))
+}
+
+# the decision log: what the analysis at each interim concluded
+table_ex_decisions <- function(ex) {
+  d <- copy(ex$d_dec)
+  d_lab <- sim20_dec_labs()[, .(contrast, dec = rule, dec_lab = lab)]
+  d <- base::merge(d, d_lab, by = c("contrast", "dec"), all.x = TRUE)
+  d[, contrast := factor(contrast, levels = names(contrast_labs))]
+  setorder(d, i_anlys, contrast)
+  
+  d[, .(
+    Interim = sprintf("Interim %d (n = %d)", i_anlys, n_pt),
+    Comparison = gsub("\n", " ", contrast_labs[as.character(contrast)]),
+    `Difference in days (95% CrI)` = sprintf("%.2f (%.2f, %.2f)", mu, q_025, q_975),
+    `Pr(non-inferior)` = sprintf("%.3f", p_ni),
+    `Pr(futile)` = sprintf("%.3f", p_fut),
+    Assessed = fifelse(evaluated, "Yes", "No"),
+    Decision = fcase(
+      dec_now, paste0("Made: ", dec_lab),
+      !is.na(dec), paste0("Earlier: ", dec_lab),
+      default = "-")
+  )] |>
+    gt(groupname_col = "Interim") |>
+    tab_header(title = "Decisions at each interim") |>
+    tab_options(table.font.size = 13)
+}
+```
+
+# Example trials
+
+One simulated trial from each scenario is shown in detail, as a check on how the simulation behaves.
+The example is chosen from the trials that kept their full posterior (the example trials set in the simulation configuration), and is the one that ran through the most interim analyses.
+Because it is a single trial, its estimates are expected to scatter around the assumed truth rather than match it.
+
+```{r render-examples, results='asis'}
+# one tab per scenario. NB R Markdown's {.tabset} heading attribute is not 
+# supported by Quarto (the sections just stack), a .panel-tabset div is
+cat("::: {.panel-tabset}\n\n")
+for (scn in scenario_names) {
+
+  oc <- oc_by_scenario[[scn]]
+  ex <- oc$l_example
+
+  cat("\n\n## ", scn, "\n\n")
+  
+  cat("::: {.callout-note}\n")
+  cat("## Assumed truth\n\n")
+  cat(scenario_narrative(oc), "\n")
+  cat(":::\n\n")
+  
+  cat(example_narrative(ex, oc$l_spec), "\n\n")
+
+  cat("### Assumed symptom trajectory\n\n")
+  cat("The true probability of each symptom group by day of the exacerbation under each arm, from the data generating process.\n\n")
+  print(plot_ex_onset(ex, oc$l_spec))
+  cat("\n\n")
+
+  cat("### Enrolment\n\n")
+  cat("Cumulative number of patients enrolled to each arm, by interim analysis. The expected share going to an arm is its allocation weight.\n\n")
+  print(plot_ex_enrol(ex))
+  cat("\n\n")
+  print(table_ex_alloc(ex))
+  cat("\n\n")
+
+  cat("### Observed symptoms\n\n")
+  cat("The distribution of the symptom score at randomisation in the example trial against the distribution used to generate the data.\n\n")
+  print(plot_ex_base(ex))
+  cat("\n\n")
+  cat("The proportion of patients in each symptom group on each day observed after allocation, by arm, using all of the patients enrolled in the trial.\n\n")
+  print(plot_ex_obs_day(ex))
+  cat("\n\n")
+
+  cat("### Estimated state occupancy\n\n")
+  if (!isTRUE(ex$has_post)) {
+    cat("::: {.callout-warning}\n")
+    cat("The example trial in this results file did not keep the posterior draws of the state occupancy probabilities. Re-run the simulation with the current script to see the estimated occupancy probabilities.\n")
+    cat(":::\n\n")
+  } else {
+    cat("Model estimates of the probability of being in each symptom group, averaged over the days on which patients are observed after allocation (days ", paste(sim20_obs_days_fu(oc$l_spec), collapse = ", "), "), by interim analysis.\n\n", sep = "")
+    print(plot_ex_sop_progress(ex, oc$l_spec))
+    cat("\n\n")
+    cat("Model estimates of the probability of being in each symptom group by day (obtained at the last analysis), compared against the data and the true values for this scenario.\n\n")
+    print(plot_ex_sop_day(ex))
+    cat("\n\n")
+  }
+
+  cat("### Decisions\n\n")
+  cat("What the analysis at each interim concluded for each comparison, and the resulting change to the allocation weights.\n\n")
+  print(plot_ex_decisions(ex, oc))
+  cat("\n\n")
+  print(table_ex_decisions(ex))
+  cat("\n\n")
+}
+cat(":::\n\n")
+```

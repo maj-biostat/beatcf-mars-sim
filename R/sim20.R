@@ -217,7 +217,8 @@ sim20_run_trial <- function(
     
     l_dat <- sim20_batch(l_spec, l_trt_status)
     
-    d_all_dgp <- rbind(d_all_dgp, l_dat$d_cohort)
+    d_all_dgp <- rbind(d_all_dgp, l_dat$d_batch)
+    # what we actually observe
     d_all_obs <- rbind(d_all_obs, l_dat$d_obs)
     
     # data.table passes by reference. If you do not copy you will end up with 
@@ -409,8 +410,8 @@ sim20_batch <- function(
   d_obs[ , prev_day := NULL]
   
   list(
-    d_btch = d_btch,
-    d_obs    = d_obs
+    d_batch = d_btch,
+    d_obs = d_obs
   )
 }
 
@@ -1541,7 +1542,8 @@ sim20_cfg_default <- function(n_sim = 50){
       -5.51, -3.97, -2.51, 
       -1.56, -1, -0.53, 
       -0.07, 0.45, 2.13, 
-      3.79, 4.79),
+      3.79, 4.79
+      ),
     
     # set up as a quadratic function
     # want the time effect to initially cause an increase in symptom sev
@@ -1908,6 +1910,512 @@ sim20_ex_3 <- function(){
 }
 
 
+
+# Reporting --------
+# Summaries used by the quarto report (mars-sim20-report.qmd). Each takes the 
+# list of trials for one scenario (r, each element the output of 
+# sim20_run_trial) and the config saved with it (l_spec). The layout follows 
+# the sim_05_smry_* functions in sim-05.R so the reports line up across 
+# projects.
+#
+# Elements of r[[i]] that are used:
+#   d_all_obs   observed (post randomisation) patient data, all analyses
+#   d_cum_dec   one row per contrast per analysis: posterior summary of the 
+#               contrast and the locked decision at that analysis
+#   l_res       per analysis: allocation weights in/new and, for the example 
+#               trials only, l_fit (which holds the draws of the occupancy 
+#               probabilities, d_sop)
+#   l_trt_status final allocation weights
+#   n_enrol     patients enrolled when the trial ended
+#
+# Decisions are stored as "ni" (strategy non-inferior to soc) or "fut" (strategy
+# futile, i.e. likely to extend days with symptoms by more than the margin). 
+# Contrasts are strategy minus soc in expected days in the decision states so 
+# a negative difference favours the strategy. There is no superiority decision.
+
+sim20_arm_labs <- function(){
+  c(soc = "SoC", def = "Deferred", dis = "Discontinue")
+}
+
+sim20_dec_labs <- function(){
+  data.table(
+    contrast = rep(c("def_vs_soc", "dis_vs_soc"), each = 2),
+    rule = rep(c("ni", "fut"), 2),
+    lab = c(
+      "Deferred non-inferior to standard care",
+      "Deferred futile relative to standard care",
+      "Discontinue non-inferior to standard care",
+      "Discontinue futile relative to standard care")
+  )
+}
+
+# the arms that make up each contrast
+sim20_contr_arms <- function(){
+  list(def_vs_soc = c("soc", "def"), dis_vs_soc = c("soc", "dis"))
+}
+
+# days after allocation on which patients are observed, excluding day 0 
+# (randomisation). The occupancy summaries used to compare the model against 
+# the observed data are averaged over these days, not the whole of 
+# sim20_dur_days, because visits are only every few days and the 
+# average over the visit days is not the average over all of the days 
+# when the occupancy probabilities are changing over time.
+sim20_obs_days_fu <- function(l_spec){
+  setdiff(l_spec$obs_days, 0)
+}
+
+# observed data (d_all_obs) does not carry the enrolment batch. patient ids 
+# run consecutively through the batches so it can be recovered from the id.
+sim20_id_batch <- function(id, l_spec){
+  nb <- l_spec$n_batch
+  findInterval(id, cumsum(c(0, nb[-length(nb)])) + 1L)
+}
+
+# decisions at the end of each trial: one row per sim and contrast with the 
+# locked decision (NA if none), the analysis it was made at and the number 
+# enrolled at that analysis
+sim20_final_dec <- function(r){
+  
+  rbindlist(lapply(seq_along(r), function(i_sim){
+    d <- r[[i_sim]]$d_cum_dec
+    # number of patients at each analysis, to pick up the number enrolled at
+    # the time a decision was made
+    d_n <- unique(d[, .(i_dec = i_anlys, n_enrl = n_pt)])
+    # state at the last analysis run for each contrast, NA indicates no decision
+    d_fin <- d[i_anlys == max(i_anlys), .(contrast, dec, i_dec)]
+    base::merge(d_fin, d_n, by = "i_dec", all.x = TRUE, sort = FALSE)
+  }), idcol = "i_sim")
+}
+
+# cumulative probability of each decision by interim. decisions are locked so a
+# decision made at an earlier analysis is retained at later ones. mcse is the
+# monte carlo standard error of the probability.
+sim20_smry_pr_dec <- function(r, l_spec){
+  
+  n_sim <- length(r)
+  n_anlys <- length(l_spec$n_batch)
+  d_fin <- sim20_final_dec(r)
+  d_lab <- sim20_dec_labs()
+  
+  d_out <- rbindlist(lapply(seq_len(nrow(d_lab)), function(k){
+    d_ct <- d_fin[contrast == d_lab$contrast[k]]
+    data.table(
+      contrast = d_lab$contrast[k],
+      rule = d_lab$rule[k],
+      lab = d_lab$lab[k],
+      i_anlys = seq_len(n_anlys),
+      mu = vapply(seq_len(n_anlys), function(i){
+        sum(d_ct$dec == d_lab$rule[k] & d_ct$i_dec <= i, na.rm = TRUE) / n_sim
+      }, numeric(1))
+    )
+  }))
+  d_out[, mcse := sqrt(mu * (1 - mu) / n_sim)]
+  d_out[, rule := factor(rule, levels = c("ni", "fut"))]
+  d_out[]
+}
+
+# number enrolled at the time of the (first and only, since locked) decision for 
+# each contrast and rule. All patients inform every contrast because the 
+# contrasts come from a single joint model so n_inform equals n_enrolled.
+# n_arms is the number randomised to the two arms that make up the contrast.
+sim20_smry_dec_info <- function(r, l_spec) {
+  
+  n_sim <- length(r)
+  d_fin <- sim20_final_dec(r)
+  d_first <- d_fin[
+    !is.na(dec), .(i_sim, contrast, rule = dec, i_anlys = i_dec, n_enrl)]
+  d_lab <- sim20_dec_labs()
+  
+  if (nrow(d_first) == 0) {
+    # no decisions in any trial. return the same table as below with no 
+    # decisions so that the tables in the report still work
+    d_smry <- copy(d_lab)
+    d_smry[, `:=`(
+      n_dec = 0L, pr_dec = 0, 
+      mu_n_enrl = NA_real_, q025_n_enrl = NA_real_, q975_n_enrl = NA_real_,
+      mu_n_info = NA_real_, q025_n_info = NA_real_, q975_n_info = NA_real_,
+      prop_info = NA_real_, mu_n_arms = NA_real_, mu_anlys = NA_real_)]
+    d_smry[, rule := factor(rule, levels = c("ni", "fut"))]
+    setcolorder(d_smry, c("contrast", "rule", "lab"))
+    return(list(d_inform_tot = d_first, d_smry = d_smry))
+  }
+  
+  # data is long (one row per patient visit) so get one row per patient
+  d_pt <- lapply(r, function(rr) unique(rr$d_all_obs[, .(id, trt)], by = "id"))
+  arms_in <- sim20_contr_arms()
+  
+  d_first[, n_arms := mapply(function(s, ct, i){
+    d <- d_pt[[s]]
+    as.double(sum(sim20_id_batch(d$id, l_spec) <= i & d$trt %in% arms_in[[ct]]))
+  }, i_sim, contrast, i_anlys)]
+  
+  d_first[, `:=`(n_enrl = as.double(n_enrl), n_inform = as.double(n_enrl))]
+  d_first[, inform_prop := n_inform / n_enrl]
+  
+  d_smry <- d_first[, .(
+    n_dec = .N,
+    pr_dec = .N / n_sim,
+    mu_n_enrl = mean(n_enrl),
+    q025_n_enrl = quantile(n_enrl, 0.025, names = FALSE),
+    q975_n_enrl = quantile(n_enrl, 0.975, names = FALSE),
+    mu_n_info = mean(n_inform),
+    q025_n_info = quantile(n_inform, 0.025, names = FALSE),
+    q975_n_info = quantile(n_inform, 0.975, names = FALSE),
+    prop_info = mean(inform_prop),
+    mu_n_arms = mean(n_arms),
+    mu_anlys = mean(i_anlys)
+  ), keyby = .(contrast, rule)]
+  
+  # include decisions that never occurred
+  d_smry <- base::merge(
+    d_lab, d_smry, by = c("contrast", "rule"), all.x = TRUE, sort = FALSE)
+  d_smry[is.na(n_dec), `:=`(n_dec = 0L, pr_dec = 0)]
+  d_smry[, rule := factor(rule, levels = c("ni", "fut"))]
+  setorder(d_smry, contrast, rule)
+  
+  list(
+    # one row per decision made
+    d_inform_tot = d_first,
+    d_smry = d_smry
+  )
+}
+
+# trial level resolution. The trial has a single domain (soc, def, dis) and 
+# is resolved once both strategies have a decision, at which point only soc is 
+# left receiving patients and (if stop_when_resolved) enrolment stops. Returns
+#  d_pr:    cumulative probability the trial is resolved by interim
+#  d_n:     number enrolled when the trial was resolved
+#  d_trial: number enrolled in the whole trial
+sim20_smry_trial <- function(r, l_spec){
+  
+  n_sim <- length(r)
+  n_anlys <- length(l_spec$n_batch)
+  
+  # number of contrasts with a locked decision at each analysis
+  d_res <- rbindlist(lapply(r, function(rr){
+    rr$d_cum_dec[, .(n_dec = sum(!is.na(dec)), n_ct = .N, n_enrl = n_pt[1]), 
+                 by = i_anlys]
+  }), idcol = "i_sim")
+  
+  # first analysis at which every contrast has a decision
+  d_first <- d_res[n_dec == n_ct][order(i_sim, i_anlys), .SD[1], by = i_sim]
+  
+  d_pr <- data.table(i_anlys = seq_len(n_anlys))
+  d_pr[, mu := vapply(i_anlys, function(i) sum(d_first$i_anlys <= i) / n_sim, 
+                      numeric(1))]
+  
+  if (nrow(d_first) == 0) {
+    d_n <- data.table(
+      n_dec = 0L, pr_dec = 0, mu_n_enrl = NA_real_, 
+      q025_n_enrl = NA_real_, q975_n_enrl = NA_real_)
+  } else {
+    d_n <- d_first[, .(
+      n_dec = .N,
+      pr_dec = .N / n_sim,
+      mu_n_enrl = mean(n_enrl),
+      q025_n_enrl = quantile(n_enrl, 0.025, names = FALSE),
+      q975_n_enrl = quantile(n_enrl, 0.975, names = FALSE)
+    )]
+  }
+  
+  n_final <- vapply(r, function(rr) as.double(rr$n_enrol), numeric(1))
+  d_trial <- data.table(
+    mu_n_enrl = mean(n_final),
+    q025_n_enrl = quantile(n_final, 0.025, names = FALSE),
+    q975_n_enrl = quantile(n_final, 0.975, names = FALSE),
+    pr_stop_early = mean(n_final < sum(l_spec$n_batch))
+  )
+  
+  list(d_pr = d_pr, d_n = d_n, d_trial = d_trial)
+}
+
+# True effects for a scenario, from the data generating parameters. Contrasts 
+# in expected days (days 1 to max(dur_days) after allocation) in each symptom 
+# score, in groups of scores (sim20_score_grp) and in the decision states 
+# (state = "dec"). Uses sim20_expected_dur, so is the same quantity the fitted 
+# model is estimating (sim20_post_dur).
+sim20_true_effects <- function(l_spec){
+  
+  trts <- names(sim20_trt_init()$d1)
+  # K x 3 expected days in each score by trt
+  dur <- vapply(trts, function(trt) sim20_expected_dur(trt, l_spec), 
+                numeric(length(l_spec$symptom_score)))
+  
+  grp <- lapply(sim20_score_grp(), as.character)
+  st <- c(
+    setNames(as.list(rownames(dur)), rownames(dur)),
+    grp,
+    list(dec = as.character(l_spec$symptom_dec_scores))
+  )
+  
+  rbindlist(lapply(names(st), function(s){
+    d <- colSums(dur[st[[s]], , drop = FALSE])
+    data.table(
+      contrast = c("def_vs_soc", "dis_vs_soc"), 
+      state = s, 
+      truth = unname(c(d["def"] - d["soc"], d["dis"] - d["soc"])))
+  }))
+}
+
+# True state occupancy probabilities for groups of symptom scores under the 
+# data generating parameters, averaged equally over the randomisation days 
+# (the same population the fitted model sees). Returns
+#  d_day:   by trt, group and day after allocation (0 = randomisation)
+#  d_avg:   average over the days patients are observed (sim20_obs_days_fu)
+#  d_base:  distribution of the score at randomisation (same for all arms)
+#  d_onset: by trt, group and day from onset of symptoms (all days, including
+#           those before randomisation which are not seen by the analysis)
+sim20_true_sop <- function(l_spec){
+  
+  trts <- names(sim20_trt_init()$d1)
+  scores <- l_spec$symptom_score
+  K <- length(scores)
+  grp_def <- sim20_score_grp()
+  days <- 0:max(l_spec$obs_days)
+  avg_days <- sim20_obs_days_fu(l_spec)
+  
+  avg_rd <- function(trt, f){
+    Reduce(`+`, lapply(l_spec$rand_days, function(rd){
+      f(sim20_trans_matrix(rd, trt, l_spec), rd)
+    })) / length(l_spec$rand_days)
+  }
+  
+  # probability of each score by day after allocation
+  d_post <- rbindlist(lapply(trts, function(trt){
+    p <- avg_rd(trt, function(p, rd) p[rd + days, , drop = FALSE])
+    data.table(
+      trt = trt, day = rep(days, times = K), 
+      score = rep(scores, each = length(days)), p = as.vector(p))
+  }))
+  
+  # and by day from onset
+  d_onset <- rbindlist(lapply(trts, function(trt){
+    p <- avg_rd(trt, function(p, rd) p)
+    data.table(
+      trt = trt, day_sympt = rep(seq_len(nrow(p)), times = K), 
+      score = rep(scores, each = nrow(p)), p = as.vector(p))
+  }))
+  
+  grp_sum <- function(d, keys){
+    d_g <- rbindlist(lapply(names(grp_def), function(g){
+      d_x <- d[score %in% grp_def[[g]], .(p = sum(p)), by = keys]
+      d_x[, symptoms := g]
+      d_x
+    }))
+    d_g[, symptoms := factor(symptoms, levels = names(grp_def))]
+    d_g[]
+  }
+  
+  d_day <- grp_sum(d_post, c("trt", "day"))
+  
+  list(
+    d_day = d_day[, .(trt, symptoms, day, truth = p)],
+    d_avg = d_day[day %in% avg_days, .(truth = mean(p)), by = .(trt, symptoms)],
+    d_base = d_post[trt == "soc" & day == 0, .(score, truth = p)],
+    d_onset = grp_sum(d_onset, c("trt", "day_sympt"))[
+      , .(trt, symptoms, day_sympt, truth = p)]
+  )
+}
+
+# occupancy probabilities for groups of symptom scores from the posterior 
+# draws of the occupancy probabilities (d_sop from sim20_fit: one row per draw,
+# day, trt and score).
+#  d_day: by trt, group and day (day 0 = randomisation), summarised over draws
+#  d_avg: average over the days patients are observed (sim20_obs_days_fu) for 
+#         each draw, summarised over the draws, i.e. the expected proportion of 
+#         observed follow up days spent in the group. Averaged over the same 
+#         days as the observed data so the two can be compared directly.
+sim20_sop_smry <- function(d_sop, l_spec){
+  
+  grp_def <- sim20_score_grp()
+  avg_days <- sim20_obs_days_fu(l_spec)
+  
+  smry <- function(d, keys){
+    d[, .(
+      mu = mean(p),
+      q_025 = quantile(p, 0.025, names = FALSE),
+      q_975 = quantile(p, 0.975, names = FALSE)
+    ), keyby = keys]
+  }
+  
+  d_grp <- rbindlist(lapply(names(grp_def), function(g){
+    d_g <- d_sop[score %in% grp_def[[g]], .(p = sum(prob)), by = .(ix_draw, trt, day)]
+    d_g[, symptoms := g]
+    d_g
+  }))
+  d_grp[, symptoms := factor(symptoms, levels = names(grp_def))]
+  
+  list(
+    d_day = smry(d_grp, c("trt", "symptoms", "day")),
+    d_avg = smry(
+      d_grp[day %in% avg_days, .(p = mean(p)), by = .(ix_draw, trt, symptoms)], 
+      c("trt", "symptoms"))
+  )
+}
+
+# which simulated trial to use as the example. Unless ix is given, the 
+# example is picked from the trials that kept their posterior (ex_trial_ix) 
+# and is the one that ran through the most interim analyses (the first of 
+# those if tied), so there is more to see.
+sim20_example_ix <- function(r, ix = NULL){
+  
+  if(!is.null(ix)) return(as.integer(ix))
+  
+  has_post <- vapply(r, function(rr) !is.null(rr$l_res[[1]]$l_fit), logical(1))
+  # no example trials were kept, fall back to the first trial
+  if(!any(has_post)) return(1L)
+  
+  n_anlys <- vapply(r, function(rr) length(rr$l_res), numeric(1))
+  n_anlys[!has_post] <- -Inf
+  which.max(n_anlys)
+}
+
+# Summaries of one simulated trial. 
+#  d_enrol:   patients enrolled in each batch and cumulatively, by arm
+#  d_alloc:   target allocation weights entering each batch against the 
+#             realised allocation in the batch
+#  d_base:    observed distribution of the score at randomisation against the 
+#             true one
+#  d_obs_day: observed proportion of patients in each symptom group by day and
+#             arm (all patients in the trial)
+#  d_obs_int: observed proportion of follow up observations in each symptom 
+#             group by arm using the patients enrolled by each interim
+#  d_dec:     posterior summaries and decisions for each contrast by interim
+#  d_wgt:     allocation weights entering and after each analysis
+#  d_sop_day, d_sop_avg: estimated occupancy probabilities for groups of 
+#             symptom scores by interim (only if the posterior was kept)
+#  d_true_*:  truth
+sim20_smry_example <- function(r, l_spec, ix = NULL){
+  
+  ix <- sim20_example_ix(r, ix)
+  rr <- r[[ix]]
+  n_anlys <- length(rr$l_res)
+  trts <- names(sim20_trt_init()$d1)
+  grp_def <- sim20_score_grp()
+  K <- length(l_spec$symptom_score)
+  
+  d_obs <- copy(rr$d_all_obs)
+  d_obs[, batch := sim20_id_batch(id, l_spec)]
+  grp_map <- setNames(rep(names(grp_def), lengths(grp_def)), unlist(grp_def))
+  d_obs[, symptoms := factor(grp_map[as.character(score)], levels = names(grp_def))]
+  d_obs[, trt := factor(trt, levels = trts)]
+  # one row per patient
+  d_pt <- unique(d_obs, by = "id")[, .(id, trt, batch, rand_day)]
+  
+  # enrolment by batch (the batch enrolled before the analysis of the same 
+  # number) and arm, including arms with no patients
+  d_enrol <- base::merge(
+    CJ(batch = seq_len(n_anlys), trt = factor(trts, levels = trts)), 
+    d_pt[, .(n = .N), by = .(batch, trt)], 
+    by = c("batch", "trt"), all.x = TRUE)
+  d_enrol[is.na(n), n := 0L]
+  setorder(d_enrol, trt, batch)
+  d_enrol[, n_cum := cumsum(n), by = trt]
+  
+  # target allocation weights entering each batch against the realised 
+  d_alloc <- rbindlist(lapply(seq_len(n_anlys), function(i){
+    w <- rr$l_res[[i]]$l_trt_status_in$d1
+    d_b <- d_pt[batch == i]
+    data.table(
+      batch = i, arm = names(w), target = as.numeric(w),
+      n = vapply(names(w), function(a) sum(d_b$trt == a), numeric(1), 
+                 USE.NAMES = FALSE),
+      n_batch = nrow(d_b))
+  }))
+  d_alloc[, realised := n / n_batch]
+  
+  l_true <- sim20_true_sop(l_spec)
+  
+  # score at randomisation against the true distribution
+  d_0 <- d_obs[day == 0]
+  d_base <- data.table(
+    score = l_spec$symptom_score,
+    obs = tabulate(d_0$score, nbins = K) / nrow(d_0)
+  )
+  d_base <- base::merge(d_base, l_true$d_base, by = "score")
+  
+  # observed symptoms by day and arm, all patients
+  d_obs_day <- base::merge(
+    CJ(trt = factor(trts, levels = trts), day = l_spec$obs_days, 
+       symptoms = factor(names(grp_def), levels = names(grp_def))),
+    d_obs[, .(n = .N), by = .(trt, day, symptoms)], 
+    by = c("trt", "day", "symptoms"), all.x = TRUE)
+  d_obs_day[is.na(n), n := 0L]
+  d_obs_day[, prop := n / sum(n), by = .(trt, day)]
+  
+  # by interim, proportion of the follow up observations (day > 0) in each 
+  # group for the patients enrolled to that point
+  d_grid_int <- CJ(
+    trt = factor(trts, levels = trts), 
+    symptoms = factor(names(grp_def), levels = names(grp_def)))
+  d_obs_int <- rbindlist(lapply(seq_len(n_anlys), function(i){
+    d <- base::merge(
+      d_grid_int, d_obs[batch <= i & day > 0, .(n = .N), by = .(trt, symptoms)], 
+      by = c("trt", "symptoms"), all.x = TRUE)
+    d[is.na(n), n := 0L]
+    d[, prop := n / sum(n), by = trt]
+    d[, i_anlys := i]
+    d
+  }))
+  
+  # allocation weights by analysis
+  d_wgt <- rbindlist(lapply(seq_len(n_anlys), function(i){
+    w_in <- rr$l_res[[i]]$l_trt_status_in$d1
+    w_new <- rr$l_res[[i]]$l_trt_status_new$d1
+    data.table(
+      i_anlys = i, arm = names(w_in), 
+      w_in = as.numeric(w_in), w_new = as.numeric(w_new))
+  }))
+  
+  # estimated occupancy probabilities, only if the posterior was kept
+  has_post <- !is.null(rr$l_res[[1]]$l_fit$d_sop)
+  d_sop_day <- d_sop_avg <- NULL
+  if(has_post){
+    l_sop <- lapply(seq_len(n_anlys), function(i){
+      sim20_sop_smry(rr$l_res[[i]]$l_fit$d_sop, l_spec)
+    })
+    d_sop_day <- rbindlist(lapply(seq_len(n_anlys), function(i){
+      data.table(i_anlys = i, l_sop[[i]]$d_day)
+    }))
+    d_sop_avg <- rbindlist(lapply(seq_len(n_anlys), function(i){
+      data.table(i_anlys = i, l_sop[[i]]$d_avg)
+    }))
+  }
+  
+  list(
+    ix = ix,
+    n_anlys = n_anlys,
+    n_enrol = rr$n_enrol,
+    has_post = has_post,
+    d_enrol = d_enrol,
+    d_alloc = d_alloc,
+    d_base = d_base,
+    d_obs_day = d_obs_day,
+    d_obs_int = d_obs_int,
+    d_dec = copy(rr$d_cum_dec),
+    d_wgt = d_wgt,
+    d_sop_day = d_sop_day,
+    d_sop_avg = d_sop_avg,
+    d_true_day = l_true$d_day,
+    d_true_avg = l_true$d_avg,
+    d_true_onset = l_true$d_onset
+  )
+}
+
+# all of the summaries for the results of one simulation scenario
+sim20_smry_all <- function(r, l_spec){
+  list(
+    l_spec = l_spec,
+    dec_pr = sim20_smry_pr_dec(r, l_spec),
+    l_dec_info = sim20_smry_dec_info(r, l_spec),
+    l_trial = sim20_smry_trial(r, l_spec),
+    # true differences in expected days in the symptom states
+    d_true = sim20_true_effects(l_spec),
+    l_example = sim20_smry_example(r, l_spec)
+  )
+}
+
+
 # Run loop -------
 sim20_run <- function(){
   
@@ -1997,7 +2505,7 @@ sim20_run <- function(){
     
     message("Saving results")
     
-    scen <- substr(basename(f_spec), 13, 14)
+    scen <- substr(basename(f_spec), 12, 13)
     fname <- paste0("sim20-", scen, "-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".qs2")
     log_info("sim20_run: saving to file ", fname)
     
@@ -2005,8 +2513,7 @@ sim20_run <- function(){
       list(
         r = r,
         l_spec = l_spec, 
-        l_trt_status = sim20_trt_init(),
-        model = l_mod[[l_spec$mod]]$print()
+        l_trt_status = sim20_trt_init()
       ),
       file = here::here("data", "sim20", fname)
     )
