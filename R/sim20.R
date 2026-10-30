@@ -1515,7 +1515,7 @@ sim20_cfg_default <- function(n_sim = 50){
     # 3-10 on the original scale (4-11 here)
     symptom_dec_scores = 4:11,
     
-    obs_days =  seq(0, 27, by = 3),
+    obs_days =  c(0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28),
     
     # day abx started
     strat_def_day = 7,
@@ -1645,51 +1645,91 @@ sim20_plot_sop_exac <- function(
 }
 
 # post randomisation plots
-sim20_plot_sop_vs_obs_sympt <- function(
-    d_obs, d_sop_symp_smry
+sim20_plot_sop_vs_obs <- function(
+    d_obs, d_smry, symptoms = FALSE
 ){
   
   d_fig_1 <- copy(d_obs)
-  grp <- sim20_score_grp()
-  d_fig_1 <- rbindlist(lapply(names(grp), function(g){
-    d_g <- d_fig_1[score %in% as.character(grp[[g]]), ]
-    d_g[, symptoms := g]
-    d_g
-  }))
-  # only gives you N by observation days
-  d_fig_1 <- d_fig_1[, .N, keyby = .(day, symptoms, trt)]
-  d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
-  d_grid <- CJ(
-    day = l_spec$obs_days,
-    trt = c("soc", "def", "dis"),
-    symptoms = names(grp))
-  d_fig_1 <- base::merge(d_grid, d_fig_1, by = c("day", "symptoms", "trt"), all.x = T)
-  d_fig_1[is.na(N), N := 0]
-  d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
-  d_fig_1[, p_obs := N/N_tot]
-  d_fig_1[, symptoms := factor(symptoms, levels = names(grp))]
-  d_fig_1[, trt := factor(trt, levels = c("soc", "def", "dis"))]
-  d_fig_1 <- d_fig_1[, .(day, trt, symptoms, p_obs)]
   
-  d_fig_2 <- copy(d_sop_symp_smry[, .(day, trt, symptoms, mu)])
-  d_fig_2[, symptoms := factor(symptoms, levels = names(grp))]
-  d_fig_2[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+  if(symptoms == T){
+    grp <- sim20_score_grp()
+    d_fig_1 <- rbindlist(lapply(names(grp), function(g){
+      d_g <- d_fig_1[score %in% as.character(grp[[g]]), ]
+      d_g[, symptoms := g]
+      d_g
+    }))
+    # only gives you N by observation days
+    d_fig_1 <- d_fig_1[, .N, keyby = .(day, symptoms, trt)]
+    d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
+    d_grid <- CJ(
+      day = l_spec$obs_days,
+      trt = c("soc", "def", "dis"),
+      symptoms = names(grp))
+    d_fig_1 <- base::merge(d_grid, d_fig_1, by = c("day", "symptoms", "trt"), all.x = T)
+    d_fig_1[is.na(N), N := 0]
+    d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
+    d_fig_1[, p_obs := N/N_tot]
+    d_fig_1[, symptoms := factor(symptoms, levels = names(grp))]
+    d_fig_1[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+    d_fig_1 <- d_fig_1[, .(day, trt, symptoms, p_obs)]
+    
+    d_fig_2 <- copy(d_smry[, .(day, trt, symptoms, mu)])
+    d_fig_2[, symptoms := factor(symptoms, levels = names(grp))]
+    d_fig_2[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+    
+    d_fig <- base::merge(
+      d_fig_2, d_fig_1, by = c("day", "trt", "symptoms"), all.x = T
+    )
+    
+    # compare observed proportions vs grouped sop
+    p_1 <- ggplot(d_fig, aes(x = day, y = mu, group = trt, col = trt)) +
+      geom_line() +
+      geom_point(
+        aes(y = p_obs)
+      ) +
+      scale_color_discrete("") +
+      facet_wrap(~symptoms, ncol  = 1) +
+      theme(legend.position = "bottom")
+    
+    print(p_1)
+  } else {
+    
+    # only gives you N by observation days
+    d_fig_1 <- d_fig_1[, .N, keyby = .(day, score, trt)]
+    d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
+    d_grid <- CJ(
+      day = l_spec$obs_days,
+      trt = c("soc", "def", "dis"),
+      score = l_spec$symptom_score)
+    d_fig_1 <- base::merge(d_grid, d_fig_1, by = c("day", "score", "trt"), all.x = T)
+    d_fig_1[is.na(N), N := 0]
+    d_fig_1[, N_tot := sum(N), keyby = .(day, trt)]
+    d_fig_1[, p_obs := N/N_tot]
+    d_fig_1[, score := factor(score, levels = l_spec$symptom_score)]
+    d_fig_1[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+    d_fig_1 <- d_fig_1[, .(day, trt, score, p_obs)]
+    
+    d_fig_2 <- copy(d_smry[, .(day, trt, score, mu)])
+    d_fig_2[, score := factor(score, levels = l_spec$symptom_score)]
+    d_fig_2[, trt := factor(trt, levels = c("soc", "def", "dis"))]
+    
+    d_fig <- base::merge(
+      d_fig_2, d_fig_1, by = c("day", "trt", "score"), all.x = T
+    )
+    
+    # compare observed proportions vs grouped sop
+    p_1 <- ggplot(d_fig, aes(x = day, y = mu, group = trt, col = trt)) +
+      geom_line() +
+      geom_point(
+        aes(y = p_obs)
+      ) +
+      scale_color_discrete("") +
+      facet_wrap(~score, ncol  = 2) +
+      theme(legend.position = "bottom")
+    
+    print(p_1)
+  }
   
-  d_fig <- base::merge(
-    d_fig_2, d_fig_1, by = c("day", "trt", "symptoms"), all.x = T
-  )
-  
-  # compare observed proportions vs grouped sop
-  p_1 <- ggplot(d_fig, aes(x = day, y = mu, group = trt, col = trt)) +
-    geom_line() +
-    geom_point(
-      aes(y = p_obs)
-    ) +
-    scale_color_discrete("") +
-    facet_wrap(~symptoms, ncol  = 1) +
-    theme(legend.position = "bottom")
-  
-  print(p_1)
 }
 
 # Examples --------
@@ -1841,13 +1881,14 @@ sim20_ex_2 <- function(){
   # matching up dgp with occ probs
   l_spec <- sim20_cfg_default()
   l_spec$mod = "m_2"
-  l_spec$mcmc_type = "laplace"
+  l_spec$mcmc_type = "hmc"
   l_spec$n_batch[1] <- 1000
   l_spec$is <- 1
   l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
   l_spec$batch <- 1
   l_spec$m_1_par$b_trt_def
   l_spec$m_1_par$b_trt_dis
+  l_spec$m_1_par$df_time <- 4
   
   l_trt_status = sim20_trt_init()
   fn_decision = sim20_dec
@@ -1871,7 +1912,10 @@ sim20_ex_2 <- function(){
     l_spec, l_trt_status
   )
   
-  sim20_plot_sop_vs_obs_sympt(l_dat$d_obs, l_fit$d_sop_symp_smry)
+  sim20_plot_sop_vs_obs(l_dat$d_obs, l_fit$d_sop_symp_smry, symptoms = T)
+  sim20_plot_sop_vs_obs(
+    d_obs = copy(l_dat$d_obs), 
+    d_smry = copy(l_fit$d_sop_smry), symptoms = F)
   
   
 }
@@ -1912,7 +1956,7 @@ sim20_ex_3 <- function(){
   )
   
   # plots
-  sim20_plot_sop_vs_obs_sympt(l_dat$d_obs, l_fit$d_sop_symp_smry)
+  sim20_plot_sop_vs_obs(l_dat$d_obs, l_fit$d_sop_symp_smry, symptoms = F)
   
   
 }
