@@ -17,6 +17,7 @@ library(logger)
 library(cmdstanr)
 library(qs2)
 library(splines)
+library(config)
 
 f_log <-  here::here("logs", "log.txt")
 logger::log_appender(appender_file(f_log))
@@ -30,7 +31,7 @@ args = commandArgs(trailingOnly=TRUE)
 # Load cfg based on cmd line args.
 if (length(args)<1) {
   log_info("Setting default run method (does nothing)")
-  args[1] = "sim_05_run_none"
+  args[1] = "sim20_run_none"
   args[2] = "./sim20/cfg-sim20-v01.yml"
 } else {
   log_info("Run method ", args[1])
@@ -184,7 +185,7 @@ sim20_run_trial <- function(
   log_info("sim20_run_trial: starting trial ", l_spec$ix_sim)
   
   # enrolment time (day)
-  # enrolment times, redrawn for each trial in sim_05_run_trial. kept here 
+  # enrolment times, redrawn for each trial in sim20_run_trial. kept here 
   # for the examples that call the batch functions directly
   l_spec$t0 <- sim20_enrol_time(
     sum(l_spec$n_batch), 
@@ -244,7 +245,7 @@ sim20_run_trial <- function(
   
   l_res <- l_res[seq_len(i)]
   
-  log_info("sim_05_run_trial: finished trial ", l_spec$ix_sim)
+  log_info("sim20_run_trial: finished trial ", l_spec$ix_sim)
   
   list(
     d_all_dgp = d_all_dgp,
@@ -365,7 +366,7 @@ sim20_batch <- function(
         
         sch$g_def[k] +
         sch$g_dis[k] 
-        
+      
       # cumulative probs P(score <= k) 
       p <- plogis(alpha - lp)
       
@@ -521,7 +522,7 @@ sim20_batch_abx <- function(
       
       beta_abx <- any(abx_today == 1) * l_mod_par$b_abx * 
         pmin(days_on_abx, l_spec$abx_days_def)
-        
+      
       # effect of defer might be poorer response due to not starting treatment 
       # earlier. this will ramp up to some value and then stay fixed after
       # deferred_days stops incrementing
@@ -585,7 +586,7 @@ sim20_batch_abx <- function(
 
 sim20_stan_data <- function(
     dd, l_spec, l_trt_status
-    ){
+){
   
   l_mod_par <- l_spec[[paste0(l_spec$mod, "_par")]]
   
@@ -936,7 +937,7 @@ sim20_fit <- function(
   
   # model parameters
   b_post <- f_1$draws(variables = , format = "matrix")
-
+  
   
   # probability of having each score by day
   d_sop <- sim20_post_sop(f_1, l_stan, l_spec)
@@ -1042,7 +1043,7 @@ sim20_post_sop <- function(f_1, l_stan, l_spec){
 # Fut if Pr(dur_trt[4:11] - dur_soc[4:11] > 1) > decision_thresh
 sim20_post_dur <- function(
     d_sop, l_spec
-    ){
+){
   
   # duration in each state
   cats <- as.character(l_spec$symptom_score)
@@ -1338,7 +1339,7 @@ sim20_calibrate_trt <- function(
 sim20_dur_contrast <- function(
     l_spec, l_trt_status
     
-    ){
+){
   
   nms <- names(l_trt_status$d1)
   
@@ -1637,7 +1638,7 @@ sim20_plot_sop_exac <- function(
 # post randomisation plots
 sim20_plot_sop_vs_obs_sympt <- function(
     d_obs, d_sop_symp_smry
-    ){
+){
   
   d_fig_1 <- copy(d_obs)
   grp <- sim20_score_grp()
@@ -1687,6 +1688,17 @@ sim20_plot_sop_vs_obs_sympt <- function(
 # exacerbation progression over entire period they are sick
 sim20_ex_1 <- function(){
   
+  # The separate parameters in the generator (b_abx, b_trt_dis, b_trt_def) are 
+  # a scenario-design device, and the analysis doesn't need to recover them. 
+  # They let us build:
+  
+  # Null: b_abx = 0 and the arm terms at 0, so all arms are equal and you check 
+  # type-I error (assuming zero clinical margin).
+  # Timing only: an effective antibiotic with the arm terms at 0, so differences 
+  # arise purely from the schedules.
+  # Timing plus compounding: an effective antibiotic with positive arm terms 
+  # (relapse after stopping, harm from deferral).
+  
   # 1. only time impacts recovery
   # 2. time and abx impacts recov
   # 3. time and abx and trt impacts recov
@@ -1717,7 +1729,7 @@ sim20_ex_1 <- function(){
     0.082, 0.100, 0.150, 
     0.150, 0.200, 0.250, 
     0.004, 0.003
-    )
+  )
   l_spec$m_2_par$alpha <- qlogis(
     cumsum(l_spec$m_2_par$p_init))[-length(l_spec$m_2_par$p_init)]
   
@@ -1819,7 +1831,7 @@ sim20_ex_2 <- function(){
   # matching up dgp with occ probs
   l_spec <- sim20_cfg_default()
   l_spec$mod = "m_2"
-  l_spec$mcmc_type = "hmc"
+  l_spec$mcmc_type = "laplace"
   l_spec$n_batch[1] <- 1000
   l_spec$is <- 1
   l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
@@ -1847,7 +1859,7 @@ sim20_ex_2 <- function(){
     dd = copy(l_dat$d_obs),
     fn_data = sim20_stan_data,
     l_spec, l_trt_status
-    )
+  )
   
   sim20_plot_sop_vs_obs_sympt(l_dat$d_obs, l_fit$d_sop_symp_smry)
   
@@ -1892,7 +1904,7 @@ sim20_ex_3 <- function(){
   # plots
   sim20_plot_sop_vs_obs_sympt(l_dat$d_obs, l_fit$d_sop_symp_smry)
   
-
+  
 }
 
 
@@ -1924,10 +1936,10 @@ sim20_run <- function(){
   message("Sims             ", l_spec$n_sim)
   message("MCMC type        ", l_spec$mcmc_type)
   message("Batches          ", paste0(l_spec$n_batch, collapse = ", "))
-  message("b_trt_dis        ", paste0(l_spec$m_1_par$b_trt_dis, collapse = ", "))
-  message("b_trt_def        ", paste0(l_spec$m_1_par$b_trt_def, collapse = ", "))
-  message("b_time_pre_trt   ", paste0(l_spec$m_1_par$b_time_pre_trt, collapse = ", "))
-  message("b_time_post_trt  ", paste0(l_spec$m_1_par$b_time_post_trt, collapse = ", "))
+  message("b_trt_dis        ", paste0(l_spec$m_2_par$b_abx, collapse = ", "))
+  message("b_trt_dis        ", paste0(l_spec$m_2_par$b_trt_def, collapse = ", "))
+  message("b_trt_dis        ", paste0(l_spec$m_2_par$b_trt_dis, collapse = ", "))
+  
   message("====================")
   message("\n\n")
   
@@ -1943,6 +1955,7 @@ sim20_run <- function(){
   fn_stanfit = sim20_fit
   
   RNGkind("L'Ecuyer-CMRG"); set.seed(l_spec$seed)
+  message("Running main loop")
   r <- pbapply::pblapply(
     X=1:l_spec$n_sim, cl = l_spec$mc_cores, FUN=function(ix) {
       
@@ -1975,12 +1988,14 @@ sim20_run <- function(){
       ll
     })
   
-  
+  message("Finsihed main loop")
   log_info("Length of result set ", length(r))
   log_info("Sleep for 2 secs before processing")
   Sys.sleep(2)
   
   if(!default_cfg){
+    
+    message("Saving results")
     
     scen <- substr(basename(f_spec), 13, 14)
     fname <- paste0("sim20-", scen, "-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".qs2")
@@ -1997,7 +2012,7 @@ sim20_run <- function(){
     )
     
   }
-  
+  message("Finshed sim")
   
 }
 
