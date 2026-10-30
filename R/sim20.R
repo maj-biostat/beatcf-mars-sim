@@ -1252,11 +1252,16 @@ sim20_calibrate_trt <- function(
 ) {
   
   # recovery just function of time
-  l_spec = sim20_cfg_default()
+  # l_spec = sim20_cfg_default()
   # add in for effects to be induced by timing
-  # l_spec$m_2_par$b_abx <- -0.025
-  # l_spec$m_2_par$b_trt_def <- 0.0336
-  # l_spec$m_2_par$b_trt_dis <- -0.0239
+  str(l_spec$m_2_par)
+  
+  l_spec$m_2_par$b_abx <- -0.025
+  
+  target_delta_def = 1.2
+  target_delta_dis = 1.2
+  interval = c(-2, 2)
+  tol = 1e-8
   
   # CHECK YOUR ABX EFFECTS FIRST!!!!
   sim20_dur_contrast(l_spec, l_trt_status = sim20_trt_init())$contr
@@ -1533,11 +1538,11 @@ sim20_cfg_default <- function(n_sim = 50){
   
   l_spec[["m_1_par"]] <- list(
     
+    # if you change this you need to recalibrate everything else!!
     p_init =  c(
-      0.001, 0.010, 0.050, 
-      0.082, 0.100, 0.150, 
-      0.150, 0.200, 0.250, 
-      0.004, 0.003
+      0.001, 0.010, 0.050,
+      0.18, 0.18, 0.19, 0.185, 0.162, 0.040,
+      0.001, 0.001
     ),
     
     b_prev = c(
@@ -1550,7 +1555,7 @@ sim20_cfg_default <- function(n_sim = 50){
     # set up as a quadratic function
     # want the time effect to initially cause an increase in symptom sev
     # and then start to lead to a decrease in sympt sev as recovery progresses
-    b_time = c(0.18, -0.015) ,
+    b_time = c(0.20, -0.015) ,
     
     # effect of abx linear with time (from commencement)
     b_abx = 0.0, 
@@ -1729,11 +1734,11 @@ sim20_ex_1 <- function(){
   # 6-8: mod Increase in usual symptoms, reducing ability for daily activity 
   # 9-10: reqhosp Increase in usual symptoms and hospitalisation 
   l_spec$m_2_par$p_init <- c(
-    0.001, 0.010, 0.050, 
-    0.082, 0.100, 0.150, 
-    0.150, 0.200, 0.250, 
-    0.004, 0.003
+    0.001, 0.010, 0.050,
+    0.18, 0.18, 0.19, 0.185, 0.162, 0.040,
+    0.001, 0.001
   )
+  sum(l_spec$m_2_par$p_init)
   l_spec$m_2_par$alpha <- qlogis(
     cumsum(l_spec$m_2_par$p_init))[-length(l_spec$m_2_par$p_init)]
   
@@ -1776,17 +1781,17 @@ sim20_ex_1 <- function(){
   # the ar1 coefficient but on th e latent scale
   # dput(round(sim20_b_prev(phi = 0.7, l_spec$m_2_par$p_init, l_spec$m_2_par$alpha), 2))
   
-  l_spec$m_2_par$b_prev <- c(
-    -5.51, -3.97, -2.51, 
-    -1.56, -1, -0.53, 
-    -0.07, 0.45, 2.13, 
-    3.79, 4.79)
+  # l_spec$m_2_par$b_prev <- c(
+  #   -5.51, -3.97, -2.51,
+  #   -1.56, -1, -0.53,
+  #   -0.07, 0.45, 2.13,
+  #   3.79, 4.79)
   
   
   ## Scenarios --------
   
   # only time needed for recovery
-  l_spec$m_2_par$b_time <- c(0.18, -0.015) 
+  l_spec$m_2_par$b_time <- c(0.2, -0.015) 
   l_spec$m_2_par$b_abx <- 0.0
   l_spec$m_2_par$b_trt_def <- 0.0
   l_spec$m_2_par$b_trt_dis <- 0.0
@@ -1794,30 +1799,31 @@ sim20_ex_1 <- function(){
   # true
   sim20_dur_contrast(l_spec, l_trt_status)$contr
   # observed
-  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
+  round(prop.table(table(l_dat$d_obs[day == 0, score])), 2)
+  sim20_plot_sop_exac(l_dat$d_batch, symptoms = T)
   
   # antibiotic timing induces effects
-  l_spec$m_2_par$b_time <- c(0.18, -0.015) 
+  l_spec$m_2_par$b_time <- c(0.2, -0.015) 
   l_spec$m_2_par$b_abx <- -0.025
   l_spec$m_2_par$b_trt_def <- 0.0
   l_spec$m_2_par$b_trt_dis <- 0.0
   l_dat <- sim20_batch(l_spec, l_trt_status)
   sim20_dur_contrast(l_spec, l_trt_status)$contr
-  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
+  sim20_plot_sop_exac(l_dat$d_batch, symptoms = T)
   
   # defer futher delays recovery
   l_spec$m_2_par$b_abx <- -0.025
   l_spec$m_2_par$b_trt_def <- 0.1
   l_spec$m_2_par$b_trt_dis <- 0.0
   l_dat <- sim20_batch(l_spec, l_trt_status)
-  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
+  sim20_plot_sop_exac(l_dat$d_batch, symptoms = T)
   
   # dis pushes out recovery
   l_spec$m_2_par$b_abx <- -0.025
   l_spec$m_2_par$b_trt_def <- 0.0
   l_spec$m_2_par$b_trt_dis <- 0.2
   l_dat <- sim20_batch(l_spec, l_trt_status)
-  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
+  sim20_plot_sop_exac(l_dat$d_batch, symptoms = T)
   
   # if abx has no effect then it is implausible to think that discontinue
   # or defer will have any effect.
@@ -1825,7 +1831,7 @@ sim20_ex_1 <- function(){
   l_spec$m_2_par$b_trt_def <- 0.0
   l_spec$m_2_par$b_trt_dis <- 0.2
   l_dat <- sim20_batch(l_spec, l_trt_status)
-  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
+  sim20_plot_sop_exac(l_dat$d_batch, symptoms = T)
   
 }
 
@@ -2417,6 +2423,31 @@ sim20_smry_all <- function(r, l_spec){
   )
 }
 
+
+sim20_load_res <- function(){
+  
+  f_list <- list.files(
+    here::here("data/sim20-01"), pattern = "\\.qs2$", full.names = TRUE)
+
+  scenario_files <- lapply(f_list, qs2::qs_read)
+
+  scenario_names <- vapply(scenario_files, function(x) x$l_spec$desc, character(1))
+  names(scenario_files) <- scenario_names
+
+  # design and decision rules are common to the scenarios (checked below)
+  l_spec1 <- scenario_files[[1]]$l_spec
+  par1 <- l_spec1[[paste0(l_spec1$mod, "_par")]]
+
+  l <- scenario_files[[1]]
+  oc_by_scenario <- parallel::mclapply(scenario_files, function(l) {
+    sim20_smry_all(l$r, l$l_spec)
+  }, mc.cores = min(6, length(scenario_files)))
+  
+  names(oc_by_scenario)
+  
+  oc_by_scenario[[4]]$l_example$d_base
+  
+}
 
 # Run loop -------
 sim20_run <- function(){

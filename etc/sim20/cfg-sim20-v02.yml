@@ -1,8 +1,7 @@
 default:
   # type i error needs to be evaluated at the ni boundary (not at zero)
   desc: "Antibiotic speeds recovery"
-  desc_eff: "def_vs_soc: 0.54, dis_vs_soc: 0.30"
-  n_sim: 100
+  n_sim: 500
   mc_cores: 40
   mcmc_warmup: 1000
   mcmc_iter: 1000
@@ -63,10 +62,7 @@ default:
     df_time: 4
     # alpha is derived from p_init
     p_init: [
-      0.001,	0.002,	0.180,
-      0.175,	0.170,	0.170,
-      0.150,	0.100,	0.050,
-      0.001,	0.001
+      0.001, 0.010, 0.050, 0.18, 0.18, 0.19, 0.185, 0.162, 0.040, 0.001, 0.001
     ]
     
     b_prev: [
@@ -79,7 +75,7 @@ default:
     # set up as a quadratic function
     # want the time effect to initially cause an increase in symptom sev
     # and then start to lead to a decrease in sympt sev as recovery progresses
-    b_time: [0.18, -0.015]
+    b_time: [0.2, -0.015]
     
     # effect of abx linear with time (from commencement)
     b_abx: -0.025
@@ -104,7 +100,7 @@ default:
   
   # level of certainty we require to make claims
   dec_thresh_ni: 0.99
-  dec_thresh_fut: 0.65
+  dec_thresh_fut: 0.50
   
   stop_when_resolved: 1
     
