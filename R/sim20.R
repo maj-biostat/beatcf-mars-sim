@@ -170,7 +170,7 @@ if(Sys.getenv("SIM20_SOURCE_ONLY") != "true"){
 sim20_run_trial <- function(
     l_spec,
     # initial domain state (allocation wgts)
-    l_trt_status = sim20_trt_status_init(),
+    l_trt_status = sim20_trt_init(),
     # function that runs analyses and returns revised domain allocations
     # once decision threshold realised
     fn_decision = sim20_dec,
@@ -267,7 +267,7 @@ sim20_run_trial <- function(
 
 sim20_batch <- function(
     l_spec,
-    l_trt_status = sim20_trt_status_init()
+    l_trt_status = sim20_trt_init()
 ){
   
   l_mod_par <- l_spec[[paste0(l_spec$mod, "_par")]]
@@ -525,7 +525,7 @@ sim20_batch_abx <- function(
       # effect of defer might be poorer response due to not starting treatment 
       # earlier. this will ramp up to some value and then stay fixed after
       # deferred_days stops incrementing
-      beta_def <- b_trt_def * deferred_days
+      beta_def <- (l_mod_par$b_abx != 0) * b_trt_def * deferred_days
       
       total_abx_days <- sum(abx_today[1:j])
       abx_completed  <- as.integer(total_abx_days >= l_spec$abx_days_def)
@@ -553,7 +553,7 @@ sim20_batch_abx <- function(
       days_after_discon <- max(tt_day_from_rand - l_spec$strat_dis_day, 0)
       
       # once pt stops assume deterioration in their sym relative to soc
-      beta_dis <- b_trt_dis * days_after_discon
+      beta_dis <- (l_mod_par$b_abx != 0) * b_trt_dis * days_after_discon
       
       total_abx_days <- sum(abx_today[1:j])
       # for discontinue, we assume abx completed if it runs for 7 days  
@@ -836,7 +836,7 @@ sim20_dec_upd <- function(
 # - still open, default ratio: d1 c(soc = 1/3, def = 1/3, dis = 1/3)
 # - still open, an arm dropped: d2 c(soc = 0.5, def = 0.5, dis = 0)
 # - closed, winner becomes routine:   d1 c(soc = 0, def = 0, dis = 1)
-sim20_trt_status_init <- function() {
+sim20_trt_init <- function() {
   list(
     d1 = c(soc = 1/3, def = 1/3, dis = 1/3)
   )
@@ -872,7 +872,7 @@ sim20_trt_active <- function(l_dec){
 
 sim20_trt_status_upd <- function(
     l_dec, 
-    l_trt_status = sim20_trt_status_init()
+    l_trt_status = sim20_trt_init()
 ){
   act <- sim20_trt_active(l_dec)
   w <- function(open, active){
@@ -1243,11 +1243,21 @@ sim20_expected_dur <- function(
 #               negative).
 sim20_calibrate_trt <- function(
     l_spec, 
-    target_delta_def = 1.2, # l_spec$dec_delta_ni,
-    target_delta_dis = 0,
+    target_delta_def = 0, # l_spec$dec_delta_ni,
+    target_delta_dis = 1,
     interval = c(-2, 2),
     tol = 1e-8
 ) {
+  
+  # recovery just function of time
+  l_spec = sim20_cfg_default()
+  # add in for effects to be induced by timing
+  # l_spec$m_2_par$b_abx <- -0.025
+  # l_spec$m_2_par$b_trt_def <- 0.0336
+  # l_spec$m_2_par$b_trt_dis <- -0.0239
+  
+  # CHECK YOUR ABX EFFECTS FIRST!!!!
+  sim20_dur_contrast(l_spec, l_trt_status = sim20_trt_init())$contr
   
   # average duration in each state over post rand follow up period
   dur_soc <- sim20_expected_dur("soc", l_spec)
@@ -1278,6 +1288,9 @@ sim20_calibrate_trt <- function(
     }
     uniroot(f, interval = interval, tol = tol)$root
   }
+  
+  root(f_def, "def")
+  root(f_dis, "dis")
   
   b_trt_def_star <- root(f_def, "def")
   b_trt_dis_star <- root(f_dis, "dis")
@@ -1320,6 +1333,27 @@ sim20_calibrate_trt <- function(
       sprintf("%.4f", l_cal$delta_def), "\n", sep = "")
   
   invisible(l_cal)
+}
+
+sim20_dur_contrast <- function(
+    l_spec, l_trt_status
+    
+    ){
+  
+  nms <- names(l_trt_status$d1)
+  
+  durs <- sapply(nms, function(nm){
+    dur <- sim20_expected_dur(nm, l_spec)
+    dur_dec <- sim20_dur_dec(dur, l_spec)
+    dur_dec
+  })
+  
+  def_vs_soc <- durs["def"] - durs["soc"]
+  dis_vs_soc <- durs["dis"] - durs["soc"]
+  
+  list(
+    durs = dur, contr = c(def_vs_soc = def_vs_soc, dis_vs_soc = dis_vs_soc)
+  )
 }
 
 # Suggest b_prev simulation parameters based on 
@@ -1666,6 +1700,12 @@ sim20_ex_1 <- function(){
   l_spec$is <- 1
   l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
   l_spec$batch <- 1
+  
+  l_trt_status = sim20_trt_init()
+  fn_decision = sim20_dec
+  fn_data = sim20_stan_data
+  fn_stanfit = sim20_fit
+  
   str(l_spec$m_1_par)
   # nrs - add 1 to everything - so here we do 1:11 but in real life:
   # 0-2: usual No symptoms beyond usual and no problems undertaking usual activity 
@@ -1726,22 +1766,50 @@ sim20_ex_1 <- function(){
     -0.07, 0.45, 2.13, 
     3.79, 4.79)
   
+  
+  ## Scenarios --------
+  
+  # only time needed for recovery
   l_spec$m_2_par$b_time <- c(0.18, -0.015) 
   l_spec$m_2_par$b_abx <- 0.0
   l_spec$m_2_par$b_trt_def <- 0.0
   l_spec$m_2_par$b_trt_dis <- 0.0
-  
-  l_trt_status = sim20_trt_status_init()
-  fn_decision = sim20_dec
-  fn_data = sim20_stan_data
-  fn_stanfit = sim20_fit
-  
-  # data generation
   l_dat <- sim20_batch(l_spec, l_trt_status)
-  # l_dat$d_btch[, day := day - rand_day]
+  # true
+  sim20_dur_contrast(l_spec, l_trt_status)$contr
+  # observed
+  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
   
-  sim20_plot_sop_exac(l_dat$d_btch, symptoms = F)
+  # antibiotic timing induces effects
+  l_spec$m_2_par$b_time <- c(0.18, -0.015) 
+  l_spec$m_2_par$b_abx <- -0.025
+  l_spec$m_2_par$b_trt_def <- 0.0
+  l_spec$m_2_par$b_trt_dis <- 0.0
+  l_dat <- sim20_batch(l_spec, l_trt_status)
+  sim20_dur_contrast(l_spec, l_trt_status)$contr
+  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
   
+  # defer futher delays recovery
+  l_spec$m_2_par$b_abx <- -0.025
+  l_spec$m_2_par$b_trt_def <- 0.1
+  l_spec$m_2_par$b_trt_dis <- 0.0
+  l_dat <- sim20_batch(l_spec, l_trt_status)
+  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
+  
+  # dis pushes out recovery
+  l_spec$m_2_par$b_abx <- -0.025
+  l_spec$m_2_par$b_trt_def <- 0.0
+  l_spec$m_2_par$b_trt_dis <- 0.2
+  l_dat <- sim20_batch(l_spec, l_trt_status)
+  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
+  
+  # if abx has no effect then it is implausible to think that discontinue
+  # or defer will have any effect.
+  l_spec$m_2_par$b_abx <- 0.0
+  l_spec$m_2_par$b_trt_def <- 0.0
+  l_spec$m_2_par$b_trt_dis <- 0.2
+  l_dat <- sim20_batch(l_spec, l_trt_status)
+  sim20_plot_sop_exac(l_dat$d_btch, symptoms = T)
   
 }
 
@@ -1759,7 +1827,7 @@ sim20_ex_2 <- function(){
   l_spec$m_1_par$b_trt_def
   l_spec$m_1_par$b_trt_dis
   
-  l_trt_status = sim20_trt_status_init()
+  l_trt_status = sim20_trt_init()
   fn_decision = sim20_dec
   fn_data = sim20_stan_data
   fn_stanfit = sim20_fit
@@ -1803,7 +1871,7 @@ sim20_ex_3 <- function(){
   l_spec$ie <- l_spec$is + l_spec$n_batch[1] - 1
   l_spec$batch <- 1
   
-  l_trt_status = sim20_trt_status_init()
+  l_trt_status = sim20_trt_init()
   fn_decision = sim20_dec
   fn_data = sim20_stan_data
   fn_stanfit = sim20_fit
@@ -1869,7 +1937,7 @@ sim20_run <- function(){
   l_spec$return_posterior = F  ; e = NULL; ix <- 1
   log_info("Starting simulation")
   
-  l_trt_status = sim20_trt_status_init()
+  l_trt_status = sim20_trt_init()
   fn_decision = sim20_dec
   fn_data = sim20_stan_data
   fn_stanfit = sim20_fit
@@ -1922,7 +1990,7 @@ sim20_run <- function(){
       list(
         r = r,
         l_spec = l_spec, 
-        l_trt_status = sim20_trt_status_init(),
+        l_trt_status = sim20_trt_init(),
         model = l_mod[[l_spec$mod]]$print()
       ),
       file = here::here("data", "sim20", fname)
