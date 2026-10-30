@@ -47,7 +47,7 @@ default:
   # note the day from onset at which a pt gets randomised varies acros the sample
   # obs day 0 is the rand day for this pt then we go out daily for 28 days post
   # randomisation
-  obs_days: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28]
+  obs_days: [0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28]
   
   # cease abx from day 7 of of symptoms if symptoms < 3
   strat_dis_day: 7 
@@ -63,10 +63,10 @@ default:
     df_time: 4
     # alpha is derived from p_init
     p_init: [
-      0.001, 0.010, 0.050, 
-      0.082, 0.100, 0.150, 
-      0.150, 0.200, 0.250, 
-      0.004, 0.003
+      0.001,	0.002,	0.180,
+      0.175,	0.170,	0.170,
+      0.150,	0.100,	0.050,
+      0.001,	0.001
     ]
     
     b_prev: [
