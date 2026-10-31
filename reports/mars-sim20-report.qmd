@@ -159,6 +159,7 @@ for(scn in scenario_names){
 ```
 
 The results data are those stored in **`r params$sim_dir`** and have **`r scenario_files[[1]]$l_spec$n_sim`** iterations per scenario.
+The first file from those loaded is `r basename(f_list[1])`.
 
 # How to read the results
 
