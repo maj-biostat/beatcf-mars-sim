@@ -409,6 +409,12 @@ sim20_batch <- function(
   d_obs[day == 0, prev_state := NA_integer_]
   d_obs[ , prev_day := NULL]
   
+  if(l_spec$pr_mis > 0.0){
+    ix_mis <- sample(
+      1:nrow(d_obs), size = round(nrow(d_obs)*l_spec$pr_mis), replace = F)
+    d_obs <- d_obs[!(id %in% ix_mis)]
+  }
+  
   list(
     d_batch = d_btch,
     d_obs    = d_obs
@@ -1532,6 +1538,8 @@ sim20_cfg_default <- function(n_sim = 50){
     abx_days_def = 14,
     abx_days_dis = 7,
     
+    pr_mis = 0.0,
+    
     dec_delta_ni = 1,
     dec_thresh_ni = 0.98,
     dec_thresh_fut = 0.65,
@@ -1916,15 +1924,20 @@ sim20_ex_2 <- function(){
   
   # model fit
   dd = copy(l_dat$d_obs)
+  
+  pr_mis <- 0.1
+  ix_mis <- sample(1:nrow(dd), size = round(nrow(dd)*pr_mis), replace = F)
+  dd_mis <- dd[!(id %in% ix_mis)]
+  
   l_fit <- sim20_fit(
-    dd = copy(l_dat$d_obs),
+    dd = copy(dd_mis),
     fn_data = sim20_stan_data,
     l_spec, l_trt_status
   )
   
-  sim20_plot_sop_vs_obs(l_dat$d_obs, l_fit$d_sop_symp_smry, symptoms = T)
+  sim20_plot_sop_vs_obs(dd_mis, l_fit$d_sop_symp_smry, symptoms = T)
   sim20_plot_sop_vs_obs(
-    d_obs = copy(l_dat$d_obs), 
+    d_obs = copy(dd_mis), 
     d_smry = copy(l_fit$d_sop_smry), symptoms = F)
   
   
@@ -2531,6 +2544,7 @@ sim20_run <- function(){
   message("Sims             ", l_spec$n_sim)
   message("MCMC type        ", l_spec$mcmc_type)
   message("Batches          ", paste0(l_spec$n_batch, collapse = ", "))
+  message("pr_mis           ", paste0(l_spec$pr_mis, collapse = ", "))
   message("b_trt_dis        ", paste0(l_spec$m_2_par$b_abx, collapse = ", "))
   message("b_trt_dis        ", paste0(l_spec$m_2_par$b_trt_def, collapse = ", "))
   message("b_trt_dis        ", paste0(l_spec$m_2_par$b_trt_dis, collapse = ", "))

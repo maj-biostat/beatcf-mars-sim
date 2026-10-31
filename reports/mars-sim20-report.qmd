@@ -16,7 +16,7 @@ format:
     fig-width: 9
     fig-height: 6
 params:
-  sim_dir: "sim20-01"
+  sim_dir: "sim20-03"
   script: "sim20.R"
 execute:
   warning: false
@@ -128,10 +128,11 @@ The progression assumes a Markov process: the score on a day depends on the scor
 Patients are randomised onced they reach day `r paste(range(l_spec1$rand_days), collapse = " to ")` of their exacerbation (drawn at random for each patient).
 Up until the time of randomisation the patients under each treatment arm are identical.
 
-Under the trial design, we do not collect data on patient state prior to randomisation.
-What we observe are the scores from randomisation, currently including days:
+Under the trial design, data on not collected on the patient state prior to randomisation.
+Rather, the scores from randomisation are reported on days:
 
-`r paste(l_spec1$obs_days, collapse = ", ")` 
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`r paste(l_spec1$obs_days, collapse = ", ")`   
+
 
 where zero is baseline.
 
@@ -243,6 +244,8 @@ Instead, the model is used to compute the probability of being in each symptom s
 
 Summing these over days 1 to `r max(sim20_dur_days(l_spec1))` gives the expected number of days spent in each symptom state under each arm.
 The contrast for each strategy is then the difference between its expected days in the decision states (`r dec_state_lab(l_spec1)`) and those under standard care.
+
+The model fit in this set of simulations used `r if(l_spec1$mcmc_type == "laplace") "Laplace Approximation" else if(l_spec1$mcmc_type == "hmc") "HMC"`.
 
 ## Decision rules
 

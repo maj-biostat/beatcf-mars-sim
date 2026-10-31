@@ -1,7 +1,7 @@
 default:
   # type i error needs to be evaluated at the ni boundary (not at zero)
   desc: "Antibiotic speeds recovery"
-  n_sim: 500
+  n_sim: 1000
   mc_cores: 40
   mcmc_warmup: 1000
   mcmc_iter: 1000
@@ -12,7 +12,7 @@ default:
   # think of as a typical population
   mcmc_re_draws: 200
   mcmc_re_nodes: 7
-  seed: 1
+  seed: 8701
   
   mod: "m_2"
   
@@ -85,6 +85,9 @@ default:
     b_trt_def: 0.0
     # dis deteriorates effect of abx due to discontinuation
     b_trt_dis: 0.0
+  
+  
+  pr_mis: 0.1
   
   # decision reference values - think of these as the non-inferiority margins
   
