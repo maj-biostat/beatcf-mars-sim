@@ -16,8 +16,8 @@ format:
     fig-width: 9
     fig-height: 6
 params:
-  sim_dir: "sim20-03"
-  script: "sim20.R"
+  sim_dir: "sim20-04"
+  script: "sim20-slim.R"
 execute:
   warning: false
   message: false
@@ -146,6 +146,9 @@ The deferred and discontinue effects only operate if antibiotics have an effect 
 These parameters are not recovered directly by the analysis. 
 What matters is the resulting true difference between each strategy and standard care in the expected number of days with symptoms, which is derived from the data generating process using the same definition as the analysis.
 
+Missingness is implemented as MCAR by entirely removing a random selection of the observed data. 
+The probability of an observation being missing is `r ifelse(is.null(l_spec1[["pr_mis"]]) , 0.0,  l_spec1[["pr_mis"]] )`.
+
 This report covers `r length(scenario_files)` scenario(s):
 
 ```{r , results='asis'}
@@ -271,6 +274,7 @@ The allocation weights are updated as follows:
 - `r if (isTRUE(as.logical(l_spec1$stop_when_resolved))) "When both strategies have a decision only standard care is left, and the trial stops enrolling." else "Enrolment continues to the final analysis even when both strategies have a decision."`
 
 ```{r compute-oc, results='hide'}
+
 oc_by_scenario <- parallel::mclapply(scenario_files, function(l) {
   sim20_smry_all(l$r, l$l_spec)
 }, mc.cores = min(6, length(scenario_files)))

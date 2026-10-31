@@ -412,7 +412,7 @@ sim20_batch <- function(
   if(l_spec$pr_mis > 0.0){
     ix_mis <- sample(
       1:nrow(d_obs), size = round(nrow(d_obs)*l_spec$pr_mis), replace = F)
-    d_obs <- d_obs[!(id %in% ix_mis)]
+    d_obs <- d_obs[!(seq_len(.N) %in% ix_mis)]
   }
   
   list(
@@ -1927,7 +1927,7 @@ sim20_ex_2 <- function(){
   
   pr_mis <- 0.1
   ix_mis <- sample(1:nrow(dd), size = round(nrow(dd)*pr_mis), replace = F)
-  dd_mis <- dd[!(id %in% ix_mis)]
+  dd_mis <- dd[!(seq_len(.N) %in% ix_mis)]
   
   l_fit <- sim20_fit(
     dd = copy(dd_mis),
