@@ -1,6 +1,7 @@
 default:
-  desc: "Defer at NI Boundary"
-  nsim: 1000
+  # type i error needs to be evaluated at the ni boundary (not at zero)
+  desc: "Defer at NI Boundary (type-I wrt NI)"
+  nsim: 10
   mc_cores: 40
   mcmc_warmup: 1000
   mcmc_iter: 1000
@@ -8,7 +9,9 @@ default:
   # redraws for effect calculation
   mcmc_B: 1000
   # "hmc", "pathfinder" or "gam"
-  mcmc_type: "hmc"    
+  mcmc_type: "hmc"   
+  # for averaging over random effect for our predictor grid
+  # think of as a typical population
   mcmc_re_draws: 200
   
   # example trials

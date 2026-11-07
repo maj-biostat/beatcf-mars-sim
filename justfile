@@ -115,6 +115,19 @@ sim19 cfg:
 
 runsim19:
   just sim19 ../etc/sim19/cfg-sim19-v01.yml 
+
+ 
+sim20 cfg:
+  Rscript --vanilla ./R/sim20-slim.R sim20_run {{cfg}}
+  just cleantmp
+
+runsim20:
+  just sim20 ../etc/sim20/cfg-sim20-v01.yml 
+  just sim20 ../etc/sim20/cfg-sim20-v02.yml 
+  just sim20 ../etc/sim20/cfg-sim20-v03.yml 
+  just sim20 ../etc/sim20/cfg-sim20-v04.yml 
+  just sim20 ../etc/sim20/cfg-sim20-v05.yml 
+  just sim20 ../etc/sim20/cfg-sim20-v06.yml 
   
 report rep:
   quarto render reports/{{rep}} --to pdf
