@@ -78,7 +78,7 @@ default:
     b_time: [0.2, -0.015]
     
     # effect of abx linear with time (from commencement)
-    b_abx: -0.025
+    b_abx: -0.02
     
     # effect of trt with time    
     # def deteriorates effect of abx due to delay
@@ -94,7 +94,7 @@ default:
   # will not tolerate expected total time in exacerbation to be more than 
   # NOTE - for type i error evaluation this has to align with a treatment 
   # effect that induces an appropriate change in sojourn times across trt.
-  dec_delta_ni: 1.0
+  dec_delta_ni: 0.75
   
   # could equivalently say that we will not tolerate the same amount of days
   # less of health.

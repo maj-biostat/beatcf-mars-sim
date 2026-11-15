@@ -12,7 +12,7 @@ default:
   # think of as a typical population
   mcmc_re_draws: 200
   mcmc_re_nodes: 7
-  seed: 3356
+  seed: 123
   
   mod: "m_2"
   
@@ -78,11 +78,11 @@ default:
     b_time: [0.2, -0.015]
     
     # effect of abx linear with time (from commencement)
-    b_abx: -0.025
+    b_abx: -0.02
     
     # effect of trt with time    
     # def deteriorates effect of abx due to delay
-    b_trt_def: 0.02056787
+    b_trt_def: 0.01394581
     # dis deteriorates effect of abx due to discontinuation
     b_trt_dis: 0.0
   
@@ -94,7 +94,7 @@ default:
   # will not tolerate expected total time in exacerbation to be more than 
   # NOTE - for type i error evaluation this has to align with a treatment 
   # effect that induces an appropriate change in sojourn times across trt.
-  dec_delta_ni: 1.0
+  dec_delta_ni: 0.75
   
   # could equivalently say that we will not tolerate the same amount of days
   # less of health.

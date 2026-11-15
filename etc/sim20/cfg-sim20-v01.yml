@@ -12,7 +12,7 @@ default:
   # think of as a typical population
   mcmc_re_draws: 200
   mcmc_re_nodes: 7
-  seed: 5845
+  seed: 1
   
   mod: "m_2"
   
@@ -94,7 +94,7 @@ default:
   # will not tolerate expected total time in exacerbation to be more than 
   # NOTE - for type i error evaluation this has to align with a treatment 
   # effect that induces an appropriate change in sojourn times across trt.
-  dec_delta_ni: 1.0
+  dec_delta_ni: 0.75
   
   # could equivalently say that we will not tolerate the same amount of days
   # less of health.
