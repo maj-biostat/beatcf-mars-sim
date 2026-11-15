@@ -16,7 +16,7 @@ format:
     fig-width: 9
     fig-height: 6
 params:
-  sim_dir: "sim20-05"
+  sim_dir: "sim20-07"
   script: "sim20-slim.R"
 execute:
   warning: false
@@ -153,13 +153,13 @@ This report covers `r length(scenario_files)` scenario(s):
 
 ```{r , results='asis'}
 cat("\n")
-for(scn in scenario_names){
-  cat("\n+ ", scn, "\n")
+for(i in seq_along(scenario_names)){
+  cat("\n+ ", scenario_names[i], " (", basename(f_list[i]) ,")", "\n")
 }
 ```
 
 The results data are those stored in **`r params$sim_dir`** and have **`r scenario_files[[1]]$l_spec$n_sim`** iterations per scenario.
-The first file from those loaded is `r basename(f_list[1])`.
+
 
 # How to read the results
 
@@ -275,6 +275,9 @@ The allocation weights are updated as follows:
 - `r if (isTRUE(as.logical(l_spec1$stop_when_resolved))) "When both strategies have a decision only standard care is left, and the trial stops enrolling." else "Enrolment continues to the final analysis even when both strategies have a decision."`
 
 ```{r compute-oc, results='hide'}
+# if this fails, it probably means that the laplace approx failed at some pt
+# the easiest way to proceed is to identify the scenario and rerun it with 
+# a different seed.
 
 oc_by_scenario <- parallel::mclapply(scenario_files, function(l) {
   sim20_smry_all(l$r, l$l_spec)
