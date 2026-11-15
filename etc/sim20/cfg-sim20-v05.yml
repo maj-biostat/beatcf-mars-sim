@@ -12,7 +12,7 @@ default:
   # think of as a typical population
   mcmc_re_draws: 200
   mcmc_re_nodes: 7
-  seed: 1656
+  seed: 7511
   
   mod: "m_2"
   
@@ -46,7 +46,7 @@ default:
   # note the day from onset at which a pt gets randomised varies acros the sample
   # obs day 0 is the rand day for this pt then we go out daily for 28 days post
   # randomisation
-  obs_days: [0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 28]
+  obs_days: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 21, 28]
   
   # cease abx from day 7 of of symptoms if symptoms < 3
   strat_dis_day: 7 
@@ -102,7 +102,7 @@ default:
   # decision probability thresholds - 
   
   # level of certainty we require to make claims
-  dec_thresh_ni: 0.985
+  dec_thresh_ni: 0.995
   dec_thresh_fut: 0.50
   
   stop_when_resolved: 1
