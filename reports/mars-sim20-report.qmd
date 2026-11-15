@@ -16,8 +16,8 @@ format:
     fig-width: 9
     fig-height: 6
 params:
-  sim_dir: "sim20-07"
-  script: "sim20-slim.R"
+  sim_dir: "sim20-06"
+  script: "sim20.R"
 execute:
   warning: false
   message: false
@@ -444,7 +444,66 @@ table_summary_pr_dec <- function(oc_list, i_anlys = NULL) {
   add_dec_spanners(tbl)
 }
 
-# expected number enrolled at the time of each decision, among the trials that 
+# cumulative probability of a non-inferior and of a futile decision at each
+# interim, for every scenario. one row per scenario and interim, one column per
+# contrast and rule (no decision columns). decisions are locked so the
+# probabilities can only increase from one interim to the next. These come
+# from the same dec_pr summary as summary_pr_dec so the last interim of each
+# scenario matches that table.
+summary_pr_dec_interim <- function(oc_list) {
+
+  cols <- dec_cols[rule != "none"]
+  d <- rbindlist(lapply(names(oc_list), function(scn) {
+    d_pr <- oc_list[[scn]]$dec_pr[, .(
+      Scenario = scn, i_anlys, contrast, rule = as.character(rule), pr = mu)]
+    # maximum cumulative enrolment at each interim (the trial may stop earlier)
+    n_cum <- cumsum(oc_list[[scn]]$l_spec$n_batch)
+    d_pr[, n_max := n_cum[i_anlys]]
+    d_pr
+  }))
+  d[, col := paste(contrast, rule, sep = "_")]
+  d_w <- dcast(d, Scenario + i_anlys + n_max ~ col, value.var = "pr")
+  d_w[, Scenario := factor(Scenario, levels = names(oc_list))]
+  setorder(d_w, Scenario, i_anlys)
+  d_w[, Scenario := as.character(Scenario)]
+  setcolorder(d_w, c("Scenario", "i_anlys", "n_max", cols$col))
+  d_w[]
+}
+
+table_summary_pr_dec_interim <- function(oc_list) {
+
+  cols <- dec_cols[rule != "none"]
+  d <- summary_pr_dec_interim(oc_list)
+  n_sim <- min(vapply(oc_list, function(o) o$l_spec$n_sim, numeric(1)))
+
+  labs <- c(
+    list(i_anlys = "Interim", n_max = "Max. patients enrolled"),
+    setNames(as.list(cols$sub_lab), cols$col))
+
+  tbl <- gt(d, groupname_col = "Scenario") |>
+    tab_header(
+      title = "Cumulative chance of each decision, by scenario and interim",
+      subtitle = "Probability that the decision has been made at or before each interim") |>
+    cols_label(.list = labs) |>
+    fmt_number(columns = c("i_anlys", "n_max"), decimals = 0, use_seps = FALSE) |>
+    fmt_percent(columns = cols$col, decimals = 0) |>
+    data_color(
+      columns = cols$col, palette = c("white", "#4575b4"), domain = c(0, 1)) |>
+    cols_align(align = "center", columns = c("i_anlys", "n_max")) |>
+    tab_source_note(paste0(
+      "Decisions are locked once made, so each probability is cumulative and ",
+      "cannot decrease from one interim to the next. The last interim of each ",
+      "scenario matches the chance of each decision in the previous table. ",
+      "Patients enrolled is the planned maximum at the interim: a trial that has ",
+      "resolved both strategies stops enrolling.")) |>
+    tab_source_note(sprintf(
+      "Each percentage is based on %d simulated trials per scenario (Monte Carlo standard error at most %.1f percentage points).",
+      n_sim, 100 * 0.5 / sqrt(n_sim))) |>
+    tab_options(table.font.size = 12)
+  add_dec_spanners(tbl, cols)
+}
+
+# expected number enrolled at the time of each decision, among the trials that
 # reached it
 summary_n_dec <- function(oc_list) {
   
@@ -548,6 +607,15 @@ The assumed true differences are alongside so that the probabilities can be read
 
 ```{r summary-pr-dec, results='asis'}
 print(table_summary_pr_dec(oc_by_scenario))
+```
+
+## Chance of each decision by interim
+
+The same probabilities as above, but showing how they build up over the interim analyses.
+Each row is a scenario at an interim, giving the cumulative probability that a non-inferior or a futile decision has been made for each strategy by that point.
+
+```{r summary-pr-dec-interim, results='asis'}
+print(table_summary_pr_dec_interim(oc_by_scenario))
 ```
 
 ## Expected number enrolled at each decision

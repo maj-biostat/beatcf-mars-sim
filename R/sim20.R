@@ -149,7 +149,9 @@ generated quantities {
 }
 "
 
-
+# To compile the models use
+# Sys.setenv(SIM20_SOURCE_ONLY = F)
+# but if you only want to source the script for the summaries then use
 # Sys.setenv(SIM20_SOURCE_ONLY = T)
 # don't compile the models when just sourcing the functions (e.g. in the 
 # report) with SIM20_SOURCE_ONLY=true
@@ -232,6 +234,11 @@ sim20_run_trial <- function(
     
     d_cum_dec <- rbind(d_cum_dec, l_res[[i]]$d_dec)
     
+    # d_dec is now held in d_cum_dec and l_dec_new is carried forward in l_dec,
+    # so don't also keep them in the results for this analysis
+    l_res[[i]]$d_dec <- NULL
+    l_res[[i]]$l_dec_new <- NULL
+    
     # if all domains have been resolved then we exit the loop and return 
     # results to this point under the assumption that all domains would be 
     # closed to future enrolment. a domain is resolved once a single arm 
@@ -249,16 +256,18 @@ sim20_run_trial <- function(
   log_info("sim20_run_trial: finished trial ", l_spec$ix_sim)
   
   list(
-    d_all_dgp = d_all_dgp,
-    d_all_obs = d_all_obs,
+    # the data generating data is large (every day of every patient from the 
+    # onset of symptoms) and is not used for reporting, so only keep it for 
+    # the example trials
+    d_all_dgp = if(isTRUE(l_spec$return_posterior)) d_all_dgp else NULL,
+    # only the columns used for reporting
+    d_all_obs = d_all_obs[, .(id, trt, day, score)],
+    # one row per contrast per analysis (locked decisions and posterior summary)
     d_cum_dec = d_cum_dec,
     
-    # includes the domain state entering and after each analysis
+    # allocation weights entering and after each analysis (and for example 
+    # trials the summaries of the estimated state occupancy probabilities)
     l_res = l_res,
-    
-    # final locked decisions and allocation weights
-    l_dec = l_dec,
-    l_trt_status = l_trt_status,
     
     n_enrol = n_enrol
   )
@@ -777,14 +786,17 @@ sim20_dec <- function(
     d_dec = d_dec,
     # posterior summaries at this analysis for every trial (for reporting on 
     # recovered effects): direct parameters and durations in pain states
+    # (d_con_smry is the same as the contrast rows in d_dec/d_cum_dec and 
+    # d_sop_smry is large, neither are kept)
     l_smry = list(
-      d_sop_smry = l_fit$d_sop_smry,
-      d_dur_smry = l_fit$d_dur_smry,
-      d_con_smry = l_fit$d_contr_smry
+      d_dur_smry = l_fit$d_dur_smry
     ),
-    # only keep the full posterior for the example trials
-    l_fit = if(isTRUE(l_spec$return_posterior)) {
-      l_fit[c("f_1", "d_sop", "d_dur", "d_contr", "spline_spec")] } else { NULL }
+    # example trials only: summaries of the estimated state occupancy 
+    # probabilities (by symptom group), computed here from the draws so that 
+    # the draws themselves (d_sop is ~1000 draws x days x arms x scores) do not
+    # need to be stored
+    l_sop = if(isTRUE(l_spec$return_posterior)) {
+      sim20_sop_smry(l_fit$d_sop, l_spec) } else { NULL }
   )
   
 }
@@ -939,7 +951,10 @@ sim20_fit <- function(
   } else if(l_spec$mcmc_type == "laplace"){
     f_1_optim <- m$optimize(data = l_stan$ld, jacobian = TRUE)
     f_1 <- m$laplace(
-      data = l_stan$ld, mode = f_1_optim, draws = l_spec$mcmc_iter, refresh = 0)
+      data = l_stan$ld, mode = f_1_optim, draws = l_spec$mcmc_iter, refresh = 0,
+      output_dir = l_spec$mc_out_dir,
+      output_basename = foutname
+    )
     
   } else {
     stop("mcmc_type not available: ", l_spec$mcmc_type, 
@@ -2336,7 +2351,9 @@ sim20_example_ix <- function(r, ix = NULL){
   
   if(!is.null(ix)) return(as.integer(ix))
   
-  has_post <- vapply(r, function(rr) !is.null(rr$l_res[[1]]$l_fit), logical(1))
+  has_post <- vapply(r, function(rr) {
+    !is.null(rr$l_res[[1]]$l_sop) || !is.null(rr$l_res[[1]]$l_fit)
+  }, logical(1))
   # no example trials were kept, fall back to the first trial
   if(!any(has_post)) return(1L)
   
@@ -2375,7 +2392,7 @@ sim20_smry_example <- function(r, l_spec, ix = NULL){
   d_obs[, symptoms := factor(grp_map[as.character(score)], levels = names(grp_def))]
   d_obs[, trt := factor(trt, levels = trts)]
   # one row per patient
-  d_pt <- unique(d_obs, by = "id")[, .(id, trt, batch, rand_day)]
+  d_pt <- unique(d_obs, by = "id")[, .(id, trt, batch)]
   
   # enrolment by batch (the batch enrolled before the analysis of the same 
   # number) and arm, including arms with no patients
@@ -2443,11 +2460,13 @@ sim20_smry_example <- function(r, l_spec, ix = NULL){
   }))
   
   # estimated occupancy probabilities, only if the posterior was kept
-  has_post <- !is.null(rr$l_res[[1]]$l_fit$d_sop)
+  has_post <- !is.null(rr$l_res[[1]]$l_sop) || !is.null(rr$l_res[[1]]$l_fit$d_sop)
   d_sop_day <- d_sop_avg <- NULL
   if(has_post){
     l_sop <- lapply(seq_len(n_anlys), function(i){
-      sim20_sop_smry(rr$l_res[[i]]$l_fit$d_sop, l_spec)
+      # results files from before l_sop was stored hold the draws instead
+      if(!is.null(rr$l_res[[i]]$l_sop)) rr$l_res[[i]]$l_sop else {
+        sim20_sop_smry(rr$l_res[[i]]$l_fit$d_sop, l_spec) }
     })
     d_sop_day <- rbindlist(lapply(seq_len(n_anlys), function(i){
       data.table(i_anlys = i, l_sop[[i]]$d_day)
@@ -2495,16 +2514,16 @@ sim20_load_res <- function(){
   
   f_list <- list.files(
     here::here("data/sim20-01"), pattern = "\\.qs2$", full.names = TRUE)
-
+  
   scenario_files <- lapply(f_list, qs2::qs_read)
-
+  
   scenario_names <- vapply(scenario_files, function(x) x$l_spec$desc, character(1))
   names(scenario_files) <- scenario_names
-
+  
   # design and decision rules are common to the scenarios (checked below)
   l_spec1 <- scenario_files[[1]]$l_spec
   par1 <- l_spec1[[paste0(l_spec1$mod, "_par")]]
-
+  
   l <- scenario_files[[1]]
   oc_by_scenario <- parallel::mclapply(scenario_files, function(l) {
     sim20_smry_all(l$r, l$l_spec)
