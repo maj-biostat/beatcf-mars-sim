@@ -127,7 +127,13 @@ runsim20:
   #just sim20 ../etc/sim20/cfg-sim20-v03.yml 
   #just sim20 ../etc/sim20/cfg-sim20-v04.yml 
   #just sim20 ../etc/sim20/cfg-sim20-v05.yml 
-  just sim20 ../etc/sim20/cfg-sim20-v06.yml 
+  #just sim20 ../etc/sim20/cfg-sim20-v06.yml 
+  #just sim20 ../etc/sim20/cfg-sim20-v11.yml 
+  #just sim20 ../etc/sim20/cfg-sim20-v12.yml 
+  #just sim20 ../etc/sim20/cfg-sim20-v13.yml 
+  just sim20 ../etc/sim20/cfg-sim20-v14.yml 
+  #just sim20 ../etc/sim20/cfg-sim20-v15.yml 
+  #just sim20 ../etc/sim20/cfg-sim20-v16.yml 
   
 report rep:
   quarto render reports/{{rep}} --to pdf
