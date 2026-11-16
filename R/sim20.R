@@ -1281,8 +1281,9 @@ sim20_calibrate_trt <- function(
   # add in for effects to be induced by timing
   str(l_spec$m_2_par)
   
-  l_spec$m_2_par$b_abx <- -0.025
+  # ensure l_spec$m_2_par$b_abx is set appropriately
   
+  l_spec$m_2_par$b_abx <- -0.02
   target_delta_def = 1.2
   target_delta_dis = 1.2
   interval = c(-2, 2)
@@ -1963,7 +1964,7 @@ sim20_ex_3 <- function(){
   
   # matching up dgp with occ probs
   # load sim specification
-  f_spec <- here::here("./etc/sim20/cfg-sim20-v01.yml")
+  f_spec <- here::here("./etc/sim20/cfg-sim20-v11.yml")
   l_spec <- config::get(file = f_spec)
   stopifnot("Config is null" = !is.null(l_spec))
   l_spec <- sim20_cfg_upd(l_spec)

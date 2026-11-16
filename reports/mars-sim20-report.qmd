@@ -16,7 +16,7 @@ format:
     fig-width: 9
     fig-height: 6
 params:
-  sim_dir: "sim20-06"
+  sim_dir: "sim20-07"
   script: "sim20.R"
 execute:
   warning: false
