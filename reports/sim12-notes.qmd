@@ -1,0 +1,86 @@
+---
+title: "BEAT CF MARS"
+subtitle: "Design notes"
+format: revealjs
+---
+
+```{r, echo = F}
+library(ggplot2)
+library(data.table)
+
+set.seed(4)
+d_pt <- data.table(
+  id = c(
+    1, 1,
+    2, 2, 2,
+    3, 
+    4, 4,
+    5, 5, 5, 5, 
+    6
+  ),
+  t_start = c(
+    10, 200,
+    45, 80, 300,
+    33,
+    280, 359,
+    10, 50, 150, 280,
+    333
+  ),
+  t_stop = c(
+    20, 225,
+    50, 89, 320,
+    41,
+    284, 370,
+    15, 57, 160, 283,
+    339
+  )
+)
+d_pt[, trt := rbinom(.N, 1, 0.5)]
+d_pt[, trt := factor(trt, levels = 0:1, labels = c("SOC", "TRT"))]
+```
+
+
+```{r}
+#| label: fig-alys1-postpred-01
+#| fig-cap: 'Patient exacerbation recurrence'
+#| fig-dpi: 240
+#| fig-align: "center"
+#| fig-pos: H
+
+ggplot(d_pt, aes(x = id)) +
+  geom_linerange(aes(ymin = t_start, ymax = t_stop, col = trt), lwd = 1) +
+  scale_x_continuous(breaks = 1:max(d_pt$id)) +
+  scale_y_continuous("Time from entry") +
+  scale_color_discrete("Treatment arm: ") +
+  geom_hline(yintercept = 365, lty = 2) +
+  coord_flip() +
+  theme_bw() +
+  theme(
+    legend.position = "bottom"
+  )
+```
+
+## Measures of interest
+
++ Total duration in exacerbation state
++ Rate of exacerbation occurrence
++ Duration of exacerbation
++ Recovery intensity
++ Cumulative days of exacerbation (temporal aspect)
++ Probability of recovery given sick
++ ...
+
+## Non rand groups?
+
+At any point in time, part of the cohort:
+
++ are well and therefore not at risk of recovery 
++ are sick and therefore not at risk of exacerbation
+
+## Wash out?
+
+Early treatment strategy leaving patient more susceptible to exacerbation in the future
+
+## Measures of effect?
+
+Importance of clear interpretation

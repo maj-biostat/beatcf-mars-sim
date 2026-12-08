@@ -1,0 +1,87 @@
+---
+title: "BEAT CF MARS"
+toc: false
+lof: false
+lot: false
+titlepage: false 
+format:
+  pdf:
+    documentclass: article
+    classoption: [notitlepage]
+---
+
+
+
+## Design Summary
+
+### Overview
+
+BEAT-CF MARS study is a Bayesian adaptive randomised controlled trial designed to evaluate alternative antibiotic strategies for the management of pulmonary exacerbations in people with cystic fibrosis (CF). 
+The study compares standard of care with two antibiotic strategies that aim to reduce antibiotic exposure while maintaining clinical outcomes.
+
+The trial addresses the clinical question: can antibiotic treatment be safely reduced without meaningfully compromising recovery from exacerbations? 
+Identifying non-inferiority in these alternative strategies could reduce cumulative antibiotic exposure and resistance while maintaining acceptable symptom resolution comparable to current practice.
+
+### Study Population
+
+Participants are enrolled while clinically stable and monitored for up to 720 days. 
+Randomisation occurs when a participant develops an exacerbation requiring oral antibiotic therapy. 
+Participants who do not experience an exacerbation during the observation period do not contribute to the primary treatment comparison because no treatment decision is required. 
+Accordingly, the estimand is targeted to the clinically relevant population:
+
+*Among people with cystic fibrosis who experience a pulmonary exacerbation requiring antibiotic treatment, what is the effect of alternative antibiotic strategies on recovery over the subsequent 28 days?*
+
+### Interventions
+
+Participants are randomised with equal probability to one of three treatment strategies:
+
++ Standard of care; Deferred commencement; Early discontinuation
+
+Standard of care remains the reference treatment throughout the trial.
+Each experimental strategy is evaluated independently against the control arm.
+
+### Follow-up and Outcome Assessment
+
+Participants are followed for 28 days after randomisation with clinical status (ordinal symptom state) collected daily for days 1:14, then at day 21 and day 28.
+
+The longitudinal symptom trajectories provide richer information than a single binary endpoint and allow estimation of recovery dynamics over the complete follow-up period.
+A presentation on these methods by Frank Harrell can be found [here](https://www.youtube.com/watch?v=-sKT41qUgi4).
+
+### Primary Estimand
+
+The primary estimand is the difference between treatment groups in the expected number of symptom-free days during the first 28 days following randomisation.
+
+The analysis uses the complete longitudinal symptom profile to estimate the expected duration spent in each symptom state.
+The principal quantity of interest is the posterior difference in expected symptom-free days between each experimental strategy and standard of care. 
+Treatment effects are interpreted on an absolute scale (days).
+
+### Statistical Model
+
+The primary analysis uses a Bayesian longitudinal Markov ordinal regression model fitted to the repeated symptom measurements.
+This framework models the evolution of symptom severity throughout recovery while appropriately accounting for within-participant correlation arising from repeated observations.
+
+### Adaptive Design
+
+The trial uses a Bayesian group-sequential design with interim analyses after 400 and 500 randomised treatment participants and a final analysis after 600 have completed follow-up.
+
+Each experimental arm is evaluated independently against standard of care and may stop early for either:
+
++ Non-inferiority, if there is high posterior probability that the reduction in symptom-free days is less than one day; or
++ Futility, if accumulating evidence suggests the strategy is unlikely to satisfy the non-inferiority criterion.
+
+### Decision Criteria
+
+Clinical acceptability is defined using a one-day non-inferiority margin for symptom-free days.
+For each intervention, non-inferiority is declared when $Pr(\Delta > −1 \text{day}) > 0.98$, where $\Delta$ denotes the difference in expected symptom-free days relative to standard care.
+Conversely, an intervention may be declared futile when $Pr(\Delta < −1 \text{day})>0.65$.
+
+### Simulation Framework
+
+A simulation study was run to evaluate the design under a range of treatment effects.
+Each scenario comprised 1,000 simulated trials, with treatment decisions evaluated at each interim analysis.
+
+Operating characteristics were examined for both a deferred strategy lying at the non-inferiority boundary (one fewer symptom-free day than standard care) and for a clinically inferior deferred strategy, while the early discontinuation strategy was assumed equivalent to standard care. 
+The results demonstrated that the approach can recover the underlying model parameters and treatment effects across scenarios.
+
+
+
