@@ -21,3 +21,5 @@ tmp/
 *.txt
 *.RDS
 *.md
+*.html
+*.R
