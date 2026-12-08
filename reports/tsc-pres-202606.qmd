@@ -16,7 +16,7 @@ embed-resources: true
 
 ## Overview
 
-Participants enter and remain in MARS for a 2-year period over we observe zero, one or more exacerbations for each individual.
+Participants enter and remain in MARS for a 2-year period over which we observe zero, one or more exacerbations for each individual.
 
   1. On exacerbation being reported, randomise ABX strategy to: SOC · early discontinuation · deferred treatment 
   2. Start surveilance to determine day participant returns to *healthy*.
@@ -27,7 +27,7 @@ Some implications:
   - Participants may enter under randomised treatment more than once
   - Treatments are randomised (may get the same or something different)
   - Attractive to consumers
-  - Definition of exacerbation/healthy state that can be readily elicited
+  - Need definition of exacerbation/healthy state that can be readily elicited
   - Statistical pros and cons (efficiency, complexity, assumptions)
 
 ## Design
@@ -40,7 +40,7 @@ Presently MARS tries to address:
 
 *Among CF patients who experience an exacerbation that requires treatment, what is the difference in duration of exacerbation symptom burden under alternative antibiotic strategies?*
 
-Under this approach, data requirements are relatively straight-forward:
+Motivation is partially that data requirements are relatively straight-forward:
 
 + timing of whenever someone gets sick and 
 + timing of whenever someone gets well, over the two year period
@@ -53,16 +53,16 @@ plus some baseline data for prognostic factors (age etc)
 
 + Considered:
   - exacerbation days to 1-3 months modelling simple means 
-  - sojourn times (as arising from MSM)
+  - sojourn times (as arising from MSM, much more complex)
   - restricted mean survival times (only handles a single event within the window)
 
 + The length of the window dictates the exacerbation symptom burden we observe.
 
-+ We are considering other options as well, e.g. joint survival for time to recovery, time to relapse.
++ Other options e.g. joint survival for time to recovery, time to relapse, ordinal markov perspective
 
 ## Decision Framework
 
-An observation from previous discussions is the need to capture both the impacts on recovery and relapse. The question is how to integrate these into a single coherent decision framework.
+An observation from previous discussions is the need to capture impacts on recovery and relapse. The question is how to integrate these into a single coherent decision framework.
 
 + Does treatment extend recovery relative to SOC?
 + Does treatment reduce the time to next exacerbation relative to SOC?

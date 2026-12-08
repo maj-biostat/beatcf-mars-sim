@@ -159,6 +159,28 @@ cannot be bothered to implement it in anything else at the moment).
 {{< pagebreak >}}
 
 
+# note
+
+so sorry... had a long Exec call. Assumption of back to 100% of baseline after 14 days is a big call
+
+could the CRISS be used as an eligibility criteria (for a unique PEx), given that we will have the participant's score in a healthy state? e.g. drop in score of 11 points
+
+Time to next exacerbation would certainly have to be a data point for analysis, clinically we know some people never quite get back to baseline before their next one
+
+You may also want to capture if post a strategy, an event occurs in which they are not eligible for randomisation (eg because too sick or too soon), over a defined period
+
+That is such an important point. In STOP PEDS we have everyone increase airway clearance 
+
+would be quite interested in what the consumers would think on the airway clearance therapy. Thought would also need to be given to what we accept as airway clearance - some will be using exercise but may stop this if unwell..
+
+The added/increase in airway clearance while waiting is perhaps a result of years of advice that has been to increase airway clearance while unwell
+
+But clinically we are seeing many who don't.... baseline of none and when unwell do none at wait for the ABs to kick in. It is quite heterogeneous compared to previous practice now with ETI
+
+Use CI?:
+https://discourse.datamethods.org/t/restricted-mean-survival-time-and-comparing-treatments-under-non-proportional-hazards/2686/5
+
+
 
 # Introduction
 
@@ -224,6 +246,7 @@ The control arm of standard of care remains the reference arm throughout.
 While we exclude explicit models for ppFEV as the primary focus of the study, we record baseline ppFEV1 for all participants as well as ppFEV1 at 12 months post enrolment.
 Additionally, we aim to capture ppFEV1 as often as possible on an ad-hoc basis for all participants, although measures are expected to mostly align with quarterly clinic visits or leverage home spirometry should it be available.
 Given observations of ppFEV1 and a longitudinal model, we could jointly model lung-function and state transition in a joint model.
+
 
 ## Similar studies - STOP PEDS
 
@@ -302,6 +325,8 @@ mean(win)
 # Model specification
 
 Following @Jackson2026 and @Gorfine2025, the general setup for multistate models considers a series of event times for an individual that indicate times for switching state.
+The work here focuses on continuous time with observed start and end times of all bar the last transition, but a discrete time formulation is also possible.
+
 Formally, we let $t=0$ be the origin time and assume that states are observed from onset.
 The multistate process is denoted by $\{Z(s), 0 \le s\}$ with history $H(t) = \{Z(s), 0 \le s < t\} = \mathcal{H}_t$.
 For recurrent states, let $T_k^{(r)}$ represent the $r^{th}$ entry time into state $k$. 
@@ -393,6 +418,7 @@ Here we have analogous assumptions to the above, but also note that treatment is
 That is, there is no carry-over.
 
 Participants that do not experience an exacerbation contribute only to the healthy sub-process with their entire follow-up corresponding to a single censored healthy sojourn.
+
 
 # Treatment effects
 

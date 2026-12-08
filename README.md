@@ -2,6 +2,46 @@
 
 Simulation work for beat cf mars.
 
+## Status as at 17 Nov 2026
+
+Ethics submitted yesterday.
+
+Stats meeting:
+
+desire to start enroling second quarter of next year
+
+potential for missingness - add all subsequent points missing.
+
+determine whether analysis is deferred based on completeness of data
+analysis earlier than 400 for checking safety of def / dis (futility only)
+re-calibrate for futility.
+
+dsmb report would include number of strategy failures per group
+some guidance about comparisons
+
+design work for the nested model
+nesting structure that we will need to account for repeat randomisations 
+work on the primary analysis model conditional on first exacerbation
+
+analysis plan
+
+
+
+## Status as at 13 Aug 2026
+
+Simulation 18 is basically where we are at. 
+
+Simulation 19 is the same as 18 but moves to a different visit schedule (every two days).
+
+TODO:
+
++ move to a hmm formulation which may make life easier
++ integrate any conceptual changes identified in developing the chilli sims into this sim.
+
+
+
+
+
 ## Overview
 
 Trial design is a Bayesian, open-label, parallel group, 3-arm, sample-size adaptive, randomised non-inferiority trial nested within BEAT-CF platform.
@@ -47,4 +87,11 @@ In the final results, the treatments are ranked based on their respective probab
 Analyses start at 300 participants having reached the 14 day follow up for the first exacerbation with subsequent analyses at 375 and 450.
 
 
+# justfile
 
+```
+# list targets
+just -l
+# run sim14
+just runsim14
+```

@@ -156,8 +156,8 @@ If a participant doesn't have an exacerbation, then they would not receive any r
 Therefore, what we would be characterising amounts to *"Among CF patients who experience an exacerbation that requires treatment, what is the difference in post-exacerbation burden under alternative antibiotic strategies?"*
 
 A variation on the approach (possibly a necessary variation) is to re-randomise participant to a new treatment if they have multiple exacerbatiuons that fit within the `r l_spec_1$followup` day monitoring period.
-For example, if someone has an exacerbation 14 days after enrolment, we would follow them for 90 days under their assign treatment.
-After the 90 days are complete and they have recovered, any subsequent exacerbations could potentially be incorporated under a new randomisation.
+For example, if someone has an exacerbation 14 days after enrolment, we would follow them for `r l_spec_1$decision_fu` days under their assign treatment.
+After the `r l_spec_1$decision_fu` days are complete and they have recovered, any subsequent exacerbations could potentially be incorporated under a new randomisation.
 
 # Model
 
@@ -184,8 +184,9 @@ The soc remains the reference arm throughout the study.
 
 @tbl-scen-01 provides a summary of the key parameters used to configure the scenarios.
 Each scenario was simulated `r l_spec_1$nsim` times with a cohort of `r sum(l_spec_1$N_pt)` participants with each trial having up to `r length(l_spec_1$N_pt)` analyses after `r paste0(cumsum(l_spec_1$N_pt), collapse = ", ")` are enrolled.
+The final analysis assumes that all participants have completed followup.
 
-The data generating process is equivalent to what was used in the previous design.
+The data generating process is equivalent to what was used in the previous designs.
 That is we use the same multi-state model, but make a variation to what data we assume is collected for the analyses, as discussed earlier in the design section.
 
 ```{r, echo = F, eval = T}
@@ -360,13 +361,13 @@ ggplot(d_fig, aes(x = wk, y = c_N, group = trt, col = trt)) +
 
 ### Days to Exacerbation
 
-@fig-ex-1-tt-fu shows the total days of follow up, comprising the monitoring period to 365 days plus 90 day follow up on exacerbation.
+@fig-ex-1-tt-fu shows the total days of follow up, comprising the monitoring period to `r l_spec_1$followup` days plus `r l_spec_1$decision_fu` day follow up on exacerbation.
 
-@fig-ex-1-tt-exac shows the KM survival curves for time to exacerbation (censored at 365) for all enrolments of which those with events would be randomised and enter into the primary analysis.
+@fig-ex-1-tt-exac shows the KM survival curves for time to exacerbation (censored at `r l_spec_1$followup`) for all enrolments of which those with events would be randomised and enter into the primary analysis.
 
 ```{r}
 #| label: fig-ex-1-tt-fu
-#| fig-cap: 'Distribution of total follow up time (monitoring period t0 365 days plus 90 day follow up on exacerbation)'
+#| fig-cap: !expr 'paste("Distribution of total follow up time (monitoring period to", l_spec_1$followup, "days plus", l_spec_1$decision_fu,"day follow up on exacerbation")'
 #| fig-height: 4
 #| fig-width: 6
 #| out-height: 4in
@@ -422,7 +423,7 @@ p_1
 
 ```{r}
 #| label: fig-ex-1-exac-days
-#| fig-cap: 'Exacerbation days to 90 days amongst those randomised'
+#| fig-cap: !expr 'paste("Exacerbation days to", l_spec_1$decision_fu, "days amongst those randomised")'
 #| fig-height: 5
 #| fig-width: 5
 #| out-height: 5in
@@ -485,9 +486,9 @@ suppressWarnings(print(p_1 ))
 
 ```
 
-## Trial Population
+<!-- ## Trial Population -->
 
-```{r, eval = T}
+```{r, eval = F}
 #| label: exac-comp
 #| code-summary: Frequency of exacerbation
 #| echo: FALSE
@@ -517,10 +518,10 @@ d_all[, desc := factor(desc, levels = g_scen_names)]
 
 ```
 
-@fig-ppfev0 shows the relationship between the standardised ppfev1 at baseline and smoothed proportion having the event.
-Essentially for increasing baseline ppfev1, there is a decreasing risk of exacerbation.
+<!-- @fig-ppfev0 shows the relationship between the standardised ppfev1 at baseline and smoothed proportion having the event. -->
+<!-- Essentially for increasing baseline ppfev1, there is a decreasing risk of exacerbation. -->
 
-```{r}
+```{r, eval = F}
 #| label: fig-ppfev0
 #| fig-cap: 'Smoothed proportion of participants having exacerbation (binned risk of exacerbation) by standardised baseline ppfev1'
 #| fig-height: 4
@@ -542,6 +543,8 @@ ggplot(d_fig, aes(x = ppfev_0, y = evt)) +
   facet_wrap(desc ~ .)
 
 ```
+
+{{< pagebreak >}}
 
 ## Parameters 
 
