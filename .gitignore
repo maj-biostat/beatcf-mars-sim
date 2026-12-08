@@ -11,3 +11,13 @@ reports/.DS_Store
 
 
 /.quarto/
+example-code/
+fig/
+ref/
+tmp/
+*.png
+*.zip
+*.csv
+*.txt
+*.RDS
+*.md
