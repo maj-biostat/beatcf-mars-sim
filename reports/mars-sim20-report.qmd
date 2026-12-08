@@ -143,11 +143,12 @@ Three parameters (all on the log-odds scale) define the true effects in a scenar
 - `b_trt_dis`: the extra effect of each day after antibiotics are discontinued (positive is worse).
 
 The deferred and discontinue effects only operate if antibiotics have an effect (`b_abx` is not zero).
-These parameters are not recovered directly by the analysis. 
-What matters is the resulting true difference between each strategy and standard care in the expected number of days with symptoms, which is derived from the data generating process using the same definition as the analysis.
 
 Missingness is implemented as MCAR by entirely removing a random selection of the observed data. 
 The probability of an observation being missing is `r ifelse(is.null(l_spec1[["pr_mis"]]) , 0.0,  l_spec1[["pr_mis"]] )`.
+
+These parameters are not recovered directly by the analysis. 
+What matters is the resulting true difference between each strategy and standard care in the expected number of days with symptoms, which is derived from the data generating process using flexible splines to model the trajectory of each symptom state over time for each treatment group.
 
 This report covers `r length(scenario_files)` scenario(s):
 
