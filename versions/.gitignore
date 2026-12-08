@@ -1,0 +1,8 @@
+*.pdf
+*.html
+*._files
+*.png
+*.qmd
+*.md
+versions/beat-cf-mars-msm-20260219_files/*
+tmp/
